@@ -1,10 +1,11 @@
+import { useState, type FormEvent } from 'react'
 import type { ProjectDimension, VeyraProject } from '../types'
 
 type Props = {
   localProjects: VeyraProject[]
   cloudProjects: VeyraProject[]
   firebaseConfigured: boolean
-  firebaseUserId: string | null
+  firebaseUser: { uid: string; email: string | null; isAnonymous: boolean } | null
   localProjectsLoading: boolean
   cloudProjectsLoading: boolean
   localError: string
@@ -12,7 +13,9 @@ type Props = {
   actionError: string
   onNew: (dimension: ProjectDimension) => void
   onOpen: (id: string) => void
-  onSignIn: () => void
+  onSignInAccount: (email: string, password: string) => Promise<boolean>
+  onCreateAccount: (email: string, password: string) => Promise<boolean>
+  onSignInGuest: () => void
   onSignOut: () => void
 }
 
@@ -35,17 +38,35 @@ function ProjectCard({ project, source, onOpen }: {
 }
 
 export default function ProjectHub({
-  localProjects, cloudProjects, firebaseConfigured, firebaseUserId, localProjectsLoading, cloudProjectsLoading,
-  localError, cloudError, actionError, onNew, onOpen, onSignIn, onSignOut,
+  localProjects, cloudProjects, firebaseConfigured, firebaseUser, localProjectsLoading, cloudProjectsLoading,
+  localError, cloudError, actionError, onNew, onOpen, onSignInAccount, onCreateAccount, onSignInGuest, onSignOut,
 }: Props) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [authMode, setAuthMode] = useState<'signIn' | 'create'>('signIn')
+  const [authSubmitting, setAuthSubmitting] = useState(false)
+
+  const submitAuth = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setAuthSubmitting(true)
+    try {
+      const succeeded = firebaseUser?.isAnonymous || authMode === 'create'
+        ? await onCreateAccount(email, password)
+        : await onSignInAccount(email, password)
+      if (succeeded) setPassword('')
+    } finally {
+      setAuthSubmitting(false)
+    }
+  }
+
   return (
     <main className="hub-page">
       <header className="hub-header">
         <a className="back-link" href="../index.html">← Back</a>
         <div className="brand"><img className="brand-mark" src="./veyra-logo.png" alt="" /><strong>VEYRA</strong></div>
         {firebaseConfigured && (
-          <button className="cloud-button" onClick={firebaseUserId ? onSignOut : onSignIn}>
-            {firebaseUserId ? `Cloud ✓ ${firebaseUserId.slice(0, 8)}` : 'Sign in to Firebase'}
+          <button className="cloud-button" onClick={firebaseUser ? onSignOut : () => document.getElementById('firebase-account-email')?.focus()}>
+            {firebaseUser ? 'Sign out' : 'Firebase account'}
           </button>
         )}
       </header>
@@ -94,13 +115,44 @@ export default function ProjectHub({
         {firebaseConfigured && (
           <section className="hub-project-section">
             <div className="hub-section-heading">
-              <h2>Private cloud projects</h2>
-              <span>{firebaseUserId ? cloudProjects.length : 'Private'}</span>
+              <h2>Your Firebase games</h2>
+              <span>{firebaseUser ? cloudProjects.length : 'Sign in'}</span>
             </div>
-            {cloudError ? (
-              <p className="hub-empty hub-error">{cloudError}</p>
-            ) : !firebaseUserId ? (
-              <p className="hub-empty">Sign in anonymously to save privately to Firebase. Guest accounts are tied to this browser.</p>
+            {firebaseUser && (
+              <p className="hub-auth-identity">
+                Signed in as {firebaseUser.email ?? `guest ${firebaseUser.uid.slice(0, 8)}`}
+                {firebaseUser.isAnonymous && ' · Link an email and password to keep this same account across devices.'}
+              </p>
+            )}
+            {cloudError && <p className="hub-empty hub-error" role="alert">{cloudError}</p>}
+            {!firebaseUser || firebaseUser.isAnonymous ? (
+              <form className="hub-auth-form" onSubmit={(event) => void submitAuth(event)}>
+                {!firebaseUser?.isAnonymous && (
+                  <div className="hub-auth-tabs">
+                    <button type="button" className={authMode === 'signIn' ? 'active' : ''} onClick={() => setAuthMode('signIn')}>Sign in</button>
+                    <button type="button" className={authMode === 'create' ? 'active' : ''} onClick={() => setAuthMode('create')}>Create account</button>
+                  </div>
+                )}
+                <label>
+                  Email
+                  <input id="firebase-account-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+                </label>
+                <label>
+                  Password
+                  <input type="password" autoComplete={!firebaseUser?.isAnonymous && authMode === 'signIn' ? 'current-password' : 'new-password'} minLength={6} required value={password} onChange={(event) => setPassword(event.target.value)} />
+                </label>
+                <button className="hub-auth-submit" type="submit" disabled={authSubmitting}>
+                  {authSubmitting ? 'Working…' : firebaseUser?.isAnonymous ? 'Link account and keep games' : authMode === 'create' ? 'Create account' : 'Sign in'}
+                </button>
+                {!firebaseUser && (
+                  <button className="hub-auth-guest" type="button" disabled={authSubmitting} onClick={onSignInGuest}>Continue as guest</button>
+                )}
+                <small>
+                  {firebaseUser?.isAnonymous
+                    ? 'Linking keeps this guest account’s games under the same Firebase owner.'
+                    : 'Your Firebase account UID determines which cloud games you own.'}
+                </small>
+              </form>
             ) : cloudProjectsLoading ? (
               <p className="hub-empty">Loading private cloud projects…</p>
             ) : cloudProjects.length ? (
@@ -110,7 +162,7 @@ export default function ProjectHub({
                 ))}
               </div>
             ) : (
-              <p className="hub-empty">Your private Firebase projects will appear here.</p>
+              <p className="hub-empty">No cloud games belong to this account yet. Save or publish a project while signed in to add it here.</p>
             )}
           </section>
         )}

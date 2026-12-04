@@ -1,6 +1,16 @@
 import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/analytics'
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app'
-import { getAuth, signInAnonymously, signOut, type Auth, type User } from 'firebase/auth'
+import {
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  getAuth,
+  linkWithCredential,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  signOut,
+  type Auth,
+  type User,
+} from 'firebase/auth'
 import {
   collection,
   doc,
@@ -75,6 +85,28 @@ export async function signInFirebaseGuest(): Promise<User | undefined> {
   const firebase = getFirebaseClient()
   if (!firebase) return undefined
   const credential = await signInAnonymously(firebase.auth)
+  return credential.user
+}
+
+export async function signInFirebaseAccount(email: string, password: string): Promise<User> {
+  const firebase = getFirebaseClient()
+  if (!firebase) throw new Error('Firebase is not configured')
+  const credential = await signInWithEmailAndPassword(firebase.auth, email.trim(), password)
+  return credential.user
+}
+
+export async function createFirebaseAccount(email: string, password: string): Promise<User> {
+  const firebase = getFirebaseClient()
+  if (!firebase) throw new Error('Firebase is not configured')
+
+  const emailCredential = EmailAuthProvider.credential(email.trim(), password)
+  const currentUser = firebase.auth.currentUser
+  if (currentUser?.isAnonymous) {
+    const credential = await linkWithCredential(currentUser, emailCredential)
+    return credential.user
+  }
+
+  const credential = await createUserWithEmailAndPassword(firebase.auth, email.trim(), password)
   return credential.user
 }
 

@@ -434,6 +434,30 @@ button.asset-folder:disabled { opacity: .4; cursor: not-allowed; }
 }
 .hub-empty { margin: 0; padding: 16px; border: 1px dashed #303846; border-radius: 6px; color: #7d8b9e; font-size: 11px; }
 .hub-empty.hub-error { border-color: #78454d; color: #ff9aa5; }
+.hub-auth-identity { margin: 0 0 9px; color: #98a8bd; font-size: 11px; }
+.hub-auth-form {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  padding: 14px; border: 1px solid #303846; border-radius: 7px; background: #121720;
+}
+.hub-auth-form label { display: grid; gap: 5px; color: #9da8b7; font-size: 10px; }
+.hub-auth-form input {
+  min-width: 0; border: 1px solid #303746; border-radius: 4px; background: #0d1016;
+  color: #e2eaf2; padding: 8px; font-size: 12px;
+}
+.hub-auth-form input:focus { outline: 1px solid #19d3f0; }
+.hub-auth-tabs { grid-column: 1 / -1; display: flex; gap: 7px; }
+.hub-auth-tabs button, .hub-auth-guest {
+  border: 1px solid #344354; border-radius: 5px; background: #151d29; color: #9da8b7;
+  padding: 7px 10px; font-size: 10px;
+}
+.hub-auth-tabs button.active { border-color: #34708a; background: #153341; color: #b6f0ff; }
+.hub-auth-submit {
+  align-self: end; border: 1px solid #34708a; border-radius: 5px; background: #183642;
+  color: #b6f0ff; padding: 8px 10px; font-size: 10px;
+}
+.hub-auth-form button:disabled { opacity: .55; cursor: wait; }
+.hub-auth-guest { align-self: end; }
+.hub-auth-form > small { grid-column: 1 / -1; color: #738197; font-size: 10px; }
 .hub-footer { padding: 14px 20px; border-top: 1px solid #252a35; color: #68778b; font-size: 10px; text-align: center; }
 
 .published-page { position: fixed; inset: 0; display: grid; grid-template-rows: 44px minmax(0, 1fr); background: #080b12; }
@@ -500,6 +524,8 @@ button.asset-folder:disabled { opacity: .4; cursor: not-allowed; }
   .hub-create-grid { grid-template-columns: 1fr; }
   .hub-content { width: calc(100% - 24px); padding-top: 28px; }
   .hub-header { padding: 0 8px; }
+  .hub-auth-form { grid-template-columns: 1fr; }
+  .hub-auth-tabs, .hub-auth-form > small { grid-column: 1; }
   .ai-backdrop { padding: 48px 6px 32px; }
   .ai-panel { height: 100%; }
 }

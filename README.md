@@ -160,11 +160,16 @@ Firebase Admin private key or service-account JSON to this repository.
 Enable:
 
 - Authentication > Sign-in method > Anonymous
+- Authentication > Sign-in method > Email/Password
 - Firestore Database
 - Storage
 
-The app keeps projects in IndexedDB first and synchronizes signed-in projects to
-Firestore. The Hub lists private projects owned by the signed-in anonymous account.
+The Hub uses the Firebase Auth UID as the project owner and lists only cloud games
+whose `ownerId` matches the signed-in account. Sign in or create an email/password
+account to see its games across devices. Guest projects can be linked to an
+email/password account from the Hub without changing their owner UID; projects
+from a different account are not transferred automatically. The app keeps projects
+in IndexedDB first and synchronizes projects to Firestore when signed in.
 Use **Publish** in the editor to save privately and upload a public game snapshot;
 the generated `?play=<project-id>` link opens a playable view without sign-in.
 Publishing exposes the current project data and code to anyone with the link.

@@ -16,6 +16,8 @@ import {
   isFirebaseConfigured,
   listFirebaseProjects,
   publishFirebaseProject,
+  createFirebaseAccount,
+  signInFirebaseAccount,
   signInFirebaseGuest,
   signOutFirebase,
   subscribeToFirebaseAuth,
@@ -169,7 +171,8 @@ export default function App() {
   const [cloudError, setCloudError] = useState('')
   const [hubError, setHubError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [firebaseUserId, setFirebaseUserId] = useState<string | null>(null)
+  const [firebaseUser, setFirebaseUser] = useState<{ uid: string; email: string | null; isAnonymous: boolean } | null>(null)
+  const firebaseUserId = firebaseUser?.uid ?? null
   const [cloudStatus, setCloudStatus] = useState(isFirebaseConfigured() ? 'Not signed in' : 'Local only')
   const [uploadedAssets, setUploadedAssets] = useState<{ name: string; url: string }[]>([])
   const [publishedLink, setPublishedLink] = useState('')
@@ -193,8 +196,11 @@ export default function App() {
   }, [])
 
   useEffect(() => subscribeToFirebaseAuth((user) => {
-    setFirebaseUserId(user?.uid ?? null)
-    setCloudStatus(user ? `Cloud: ${user.uid.slice(0, 8)}…` : isFirebaseConfigured() ? 'Not signed in' : 'Local only')
+    const account = user ? { uid: user.uid, email: user.email, isAnonymous: user.isAnonymous } : null
+    setFirebaseUser(account)
+    setCloudStatus(account
+      ? `Cloud: ${account.email ?? `guest ${account.uid.slice(0, 8)}`}`
+      : isFirebaseConfigured() ? 'Not signed in' : 'Local only')
   }), [])
 
   useEffect(() => {
@@ -219,7 +225,7 @@ export default function App() {
       .finally(() => { if (active) setCloudProjectsLoading(false) })
 
     return () => { active = false }
-  }, [firebaseUserId, appScreen])
+  }, [firebaseUser, appScreen])
 
   const selected = objects.find((object) => object.id === selectedId) ?? objects[0]
   const activeSource = sourceLanguage === 'JavaScript/HTML'
@@ -670,10 +676,13 @@ export default function App() {
     }
   }
 
-  const signIn = async () => {
+  const signInGuest = async () => {
     try {
       const user = await signInFirebaseGuest()
-      if (user) addLine(`Signed in to Firebase as guest ${user.uid.slice(0, 8)}…`)
+      if (user) {
+        setCloudError('')
+        addLine(`Signed in to Firebase as guest ${user.uid.slice(0, 8)}…`)
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Firebase sign-in failed'
       setCloudError(message)
@@ -682,9 +691,48 @@ export default function App() {
     }
   }
 
+  const signInAccount = async (email: string, password: string): Promise<boolean> => {
+    try {
+      const user = await signInFirebaseAccount(email, password)
+      setCloudError('')
+      addLine(`Signed in to Firebase as ${user.email ?? user.uid}`)
+      return true
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+      const message = code === 'auth/operation-not-allowed'
+        ? 'Email/password sign-in is disabled. Enable it in Firebase Authentication settings.'
+        : error instanceof Error ? error.message : 'Firebase sign-in failed'
+      setCloudError(message)
+      addLine(message)
+      return false
+    }
+  }
+
+  const createAccount = async (email: string, password: string): Promise<boolean> => {
+    try {
+      const user = await createFirebaseAccount(email, password)
+      setCloudError('')
+      addLine(user.isAnonymous
+        ? `Linked Firebase account ${user.email ?? email}`
+        : `Created Firebase account ${user.email ?? email}`)
+      return true
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+      const message = code === 'auth/operation-not-allowed'
+        ? 'Email/password sign-in is disabled. Enable it in Firebase Authentication settings.'
+        : code === 'auth/email-already-in-use' || code === 'auth/credential-already-in-use'
+          ? 'This email already has a Firebase account. Sign out and sign in to that account; games from a separate guest account are not transferred automatically.'
+          : error instanceof Error ? error.message : 'Firebase account creation failed'
+      setCloudError(message)
+      addLine(message)
+      return false
+    }
+  }
+
   const signOut = async () => {
     try {
       await signOutFirebase()
+      setCloudError('')
       addLine('Signed out of Firebase')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Firebase sign-out failed'
@@ -1031,7 +1079,7 @@ export default function App() {
         localProjects={localProjects}
         cloudProjects={cloudProjects}
         firebaseConfigured={isFirebaseConfigured()}
-        firebaseUserId={firebaseUserId}
+        firebaseUser={firebaseUser}
         localProjectsLoading={localProjectsLoading}
         cloudProjectsLoading={cloudProjectsLoading}
         localError={localProjectsError}
@@ -1046,7 +1094,9 @@ export default function App() {
           setHubError('')
           void openProject(id)
         }}
-        onSignIn={() => { void signIn() }}
+        onSignInAccount={signInAccount}
+        onCreateAccount={createAccount}
+        onSignInGuest={() => { void signInGuest() }}
         onSignOut={() => { void signOut() }}
       />
     )
@@ -1121,7 +1171,7 @@ export default function App() {
             <button
               className="cloud-button"
               title={cloudStatus}
-              onClick={firebaseUserId ? signOut : signIn}
+              onClick={firebaseUserId ? signOut : signInGuest}
             >
               {firebaseUserId ? 'Cloud ✓' : 'Cloud'}
             </button>
@@ -1129,7 +1179,7 @@ export default function App() {
           <button
             className="publish-button"
             title={firebaseUserId ? 'Save privately and publish a public game link' : 'Sign in to Firebase to publish'}
-            onClick={() => firebaseUserId ? void publishCurrentProject() : void signIn()}
+            onClick={() => firebaseUserId ? void publishCurrentProject() : void signInGuest()}
             disabled={!isFirebaseConfigured() || saving}
           >
             {saving ? '…' : 'Publish'}
