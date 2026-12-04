@@ -12,6 +12,8 @@ npm run dev
 
 Open the URL shown by Vite. The editor includes:
 
+- A project Hub on startup with local and private Firebase projects
+- New 2D code-first projects and perspective 3D scene projects
 - A header Back link to the parent site's `../index.html`
 - A code-first workspace for complete, self-authored HTML/CSS/JavaScript games
 - A scene hierarchy and object selection
@@ -54,7 +56,7 @@ Firebase credentials.
 
 ## Code a game
 
-Choose **File > New project** to start with a blank game and open the **Code** tab.
+Choose **New 2D Game** in the Hub to start with a blank game and open the **Code** tab.
 Write a complete HTML document with your own JavaScript, CSS, controls, rules, and
 win/lose conditions, then choose **Run preview**. Veyra does not impose a genre,
 player, timer, or collection goal. The preview runs in a sandboxed iframe; network
@@ -67,6 +69,11 @@ Three.js and Rapier WASM. Add sprites, lights, cameras, and other objects from
 Inspector. A timer or collection goal can be enabled there if you want one; set
 either value to `0` to disable it. Projects and their code can be saved locally,
 reopened, and exported independently.
+
+Choose **New 3D Game** in the Hub to start a scene-based project with a perspective
+camera. Add cubes, spheres, and cylinders from **GameObject**; orbit the Scene view
+with the right mouse button (or Alt-drag), and zoom with the mouse wheel. In Play
+mode, WASD or arrow keys move the player across the X/Z ground plane.
 
 ### Object behaviors
 
@@ -132,9 +139,19 @@ Enable:
 - Storage
 
 The app keeps projects in IndexedDB first and synchronizes signed-in projects to
-Firestore. Asset uploads use Firebase Storage under the project and user path.
+Firestore. The Hub lists private projects owned by the signed-in anonymous account.
+Use **Publish** in the editor to save privately and upload a public game snapshot;
+the generated `?play=<project-id>` link opens a playable view without sign-in.
+Publishing exposes the current project data and code to anyone with the link.
+Asset uploads use Firebase Storage under the project and user path.
 Firebase Analytics is initialized when the browser supports it.
 Without Firebase configuration, Veyra remains fully usable as a local editor.
 
-Deployment rules are included in `firestore.rules` and `storage.rules`. Deploy
-them with the Firebase CLI after selecting your project.
+Deployment rules are included in `firestore.rules` and `storage.rules`. The rules
+keep private project documents owner-only while allowing reads of published game
+metadata and published snapshots. Deploy these rules with the Firebase CLI after
+selecting your project:
+
+```powershell
+firebase deploy --only firestore:rules,storage
+```

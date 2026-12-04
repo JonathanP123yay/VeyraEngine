@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
-import type { RunState, SceneObject } from '../types'
+import { isRenderableObject } from '../types'
+import type { ProjectDimension, RunState, SceneObject } from '../types'
 import { createObjectScriptWorker, createPlayerScriptWorker, type ScriptTransform } from '../lib/script-runtime'
 
 type Props = {
@@ -12,6 +13,7 @@ type Props = {
   onScriptError: (message: string) => void
   restartKey: number
   objects: SceneObject[]
+  dimension: ProjectDimension
   duration: number
   goalCount: number
   script: string
@@ -24,7 +26,7 @@ type Props = {
 }
 
 export default function GameViewport({
-  runState, onCollect, onTime, onEnd, onScriptError, restartKey, objects, duration, goalCount,
+  runState, onCollect, onTime, onEnd, onScriptError, restartKey, objects, dimension, duration, goalCount,
   script, selectedId, viewMode, activeTool, onSelect, onTransform, showGrid,
 }: Props) {
   const mountRef = useRef<HTMLDivElement>(null)
@@ -56,9 +58,34 @@ export default function GameViewport({
       scene.background = new THREE.Color('#10162a')
       scene.fog = new THREE.Fog('#10162a', 16, 28)
 
-      const camera = new THREE.OrthographicCamera(-8, 8, 4.5, -4.5, 0.1, 100)
-      camera.position.set(0, 2, 16)
-      camera.lookAt(0, 0, 0)
+      const camera: THREE.Camera = dimension === '3D'
+        ? new THREE.PerspectiveCamera(55, mount.clientWidth / Math.max(1, mount.clientHeight), 0.1, 500)
+        : new THREE.OrthographicCamera(-8, 8, 4.5, -4.5, 0.1, 100)
+      const cameraTarget = new THREE.Vector3()
+      let orbitTheta = 0
+      let orbitPhi = 1
+      let orbitRadius = 18
+      const updateOrbitCamera = () => {
+        if (!(camera instanceof THREE.PerspectiveCamera)) return
+        camera.position.set(
+          cameraTarget.x + orbitRadius * Math.sin(orbitPhi) * Math.sin(orbitTheta),
+          cameraTarget.y + orbitRadius * Math.cos(orbitPhi),
+          cameraTarget.z + orbitRadius * Math.sin(orbitPhi) * Math.cos(orbitTheta),
+        )
+        camera.lookAt(cameraTarget)
+      }
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const cameraObject = objects.find((object) => object.kind === 'Camera' && object.visible)
+        const cameraPosition = cameraObject?.position ?? [0, 3, 10]
+        const cameraOffset = new THREE.Vector3(...cameraPosition).sub(cameraTarget)
+        orbitRadius = Math.max(4, cameraOffset.length())
+        orbitPhi = Math.acos(THREE.MathUtils.clamp(cameraOffset.y / orbitRadius, -1, 1))
+        orbitTheta = Math.atan2(cameraOffset.x, cameraOffset.z)
+        updateOrbitCamera()
+      } else {
+        camera.position.set(0, 2, 16)
+        camera.lookAt(0, 0, 0)
+      }
 
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -66,8 +93,8 @@ export default function GameViewport({
       mount.appendChild(renderer.domElement)
 
       const grid = new THREE.GridHelper(16, 16, '#253057', '#253057')
-      grid.position.y = -4.35
-      grid.rotation.x = Math.PI / 2
+      grid.position.y = dimension === '3D' ? -4.1 : -4.35
+      if (dimension !== '3D') grid.rotation.x = Math.PI / 2
       scene.add(grid)
 
       const ambient = new THREE.HemisphereLight('#f8fbff', '#253057', 2.2)
@@ -78,28 +105,48 @@ export default function GameViewport({
 
       world = new RAPIER.World({ x: 0.0, y: 0.0, z: 0.0 })
       const floor = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -4.1, 0))
-      world.createCollider(RAPIER.ColliderDesc.cuboid(8, 0.25, 1), floor)
+      const floorDepth = dimension === '3D' ? 16 : 1
+      world.createCollider(RAPIER.ColliderDesc.cuboid(8, 0.25, floorDepth / 2), floor)
 
       const floorMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(16, 0.5, 1),
+        new THREE.BoxGeometry(16, 0.5, floorDepth),
         new THREE.MeshStandardMaterial({ color: '#253057', roughness: 0.78 }),
       )
       floorMesh.position.set(0, -4.1, 0)
       scene.add(floorMesh)
 
+      const createRenderableMesh = (object: SceneObject, fallbackColor: string): THREE.Object3D => {
+        if (object.imageData && object.kind === 'Sprite') {
+          return new THREE.Sprite(new THREE.SpriteMaterial({
+            map: new THREE.TextureLoader().load(object.imageData),
+            color: object.color ?? fallbackColor,
+          }))
+        }
+        const geometry = object.kind === 'Sphere'
+          ? new THREE.SphereGeometry(0.5, 24, 16)
+          : object.kind === 'Cylinder'
+            ? new THREE.CylinderGeometry(0.5, 0.5, 1, 20)
+            : new THREE.BoxGeometry(0.9, 0.9, 0.9)
+        return new THREE.Mesh(
+          geometry,
+          new THREE.MeshStandardMaterial({
+            color: object.color ?? fallbackColor,
+            roughness: 0.4,
+            metalness: dimension === '3D' ? 0.08 : 0,
+          }),
+        )
+      }
       const playerObject = objects.find((object) =>
-        object.kind === 'Sprite' && object.role === 'player' && object.visible) ??
-        objects.find((object) =>
-          object.kind === 'Sprite' && object.role !== 'collectible' && object.visible)
+        isRenderableObject(object) && object.role === 'player' && object.visible) ??
+        (dimension === '3D'
+          ? undefined
+          : objects.find((object) => isRenderableObject(object) && object.role !== 'collectible' && object.visible))
       const playerStart = playerObject?.position ?? [0, 0, 0]
-      const playerMesh: THREE.Object3D = playerObject?.imageData
-        ? new THREE.Sprite(new THREE.SpriteMaterial({
-          map: new THREE.TextureLoader().load(playerObject.imageData),
-          color: playerObject.color ?? '#ffffff',
-        }))
+      const playerMesh: THREE.Object3D = playerObject
+        ? createRenderableMesh(playerObject, '#19d3f0')
         : new THREE.Mesh(
           new THREE.BoxGeometry(0.9, 0.9, 0.9),
-          new THREE.MeshStandardMaterial({ color: playerObject?.color ?? '#19d3f0', roughness: 0.35, metalness: 0.08 }),
+          new THREE.MeshStandardMaterial({ color: '#19d3f0', roughness: 0.35, metalness: 0.08 }),
         )
       if (playerObject) playerMesh.userData.objectId = playerObject.id
       playerMesh.rotation.set(...(playerObject?.rotation ?? [0, 0, 0]))
@@ -117,16 +164,8 @@ export default function GameViewport({
       for (const object of objects) {
         if (object.id === playerObject?.id || object.role === 'collectible' || object.kind === 'Script' || !object.visible) continue
         let mesh: THREE.Object3D
-        if (object.kind === 'Sprite') {
-          if (object.imageData) {
-            const texture = new THREE.TextureLoader().load(object.imageData)
-            mesh = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, color: object.color ?? '#ffffff' }))
-          } else {
-            mesh = new THREE.Mesh(
-              new THREE.BoxGeometry(0.9, 0.9, 0.9),
-              new THREE.MeshStandardMaterial({ color: object.color ?? '#7a5cf0', roughness: 0.4 }),
-            )
-          }
+        if (isRenderableObject(object)) {
+          mesh = createRenderableMesh(object, '#7a5cf0')
         } else if (object.kind === 'Light') {
           mesh = new THREE.PointLight(object.color ?? '#f7e04b', 18, 8)
           mesh.add(new THREE.Mesh(
@@ -162,7 +201,7 @@ export default function GameViewport({
       if (playerObject) objectBodies.set(playerObject.id, player)
 
       const collectibleObjects = objects
-        .filter((object) => object.kind === 'Sprite' && object.role === 'collectible' && object.visible)
+        .filter((object) => isRenderableObject(object) && object.role === 'collectible' && object.visible)
         .slice(0, goalCount > 0 ? goalCount : undefined)
       const crystals: { body: RAPIER.RigidBody; mesh: THREE.Mesh; scripted: boolean }[] = []
       for (let index = 0; index < collectibleObjects.length; index += 1) {
@@ -198,8 +237,14 @@ export default function GameViewport({
       const dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
       const dragPoint = new THREE.Vector3()
       let dragging: { id: string; mesh: THREE.Object3D } | undefined
+      let orbiting = false
       const pointerDown = (event: PointerEvent) => {
         if (viewMode !== 'Scene' || stateRef.current !== 'Title' || !renderer) return
+        if (dimension === '3D' && (event.button === 2 || event.altKey)) {
+          orbiting = true
+          event.preventDefault()
+          return
+        }
         const bounds = renderer.domElement.getBoundingClientRect()
         pointer.set(
           ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
@@ -214,10 +259,19 @@ export default function GameViewport({
         const mesh = id ? objectMeshes.get(id) : undefined
         if (id && mesh) {
           onSelect(id)
+          const cameraDirection = new THREE.Vector3()
+          camera.getWorldDirection(cameraDirection)
+          dragPlane.setFromNormalAndCoplanarPoint(cameraDirection, mesh.position)
           dragging = { id, mesh }
         }
       }
       const pointerMove = (event: PointerEvent) => {
+        if (orbiting && camera instanceof THREE.PerspectiveCamera) {
+          orbitTheta -= event.movementX * 0.006
+          orbitPhi = Math.max(0.15, Math.min(Math.PI - 0.15, orbitPhi + event.movementY * 0.006))
+          updateOrbitCamera()
+          return
+        }
         if (!dragging || !renderer) return
         const bounds = renderer.domElement.getBoundingClientRect()
         pointer.set(
@@ -237,6 +291,7 @@ export default function GameViewport({
         }
       }
       const pointerUp = () => {
+        orbiting = false
         if (dragging) {
           onTransform(dragging.id, {
             position: [dragging.mesh.position.x, dragging.mesh.position.y, dragging.mesh.position.z],
@@ -246,7 +301,15 @@ export default function GameViewport({
           dragging = undefined
         }
       }
+      const wheel = (event: WheelEvent) => {
+        if (dimension !== '3D' || !(camera instanceof THREE.PerspectiveCamera)) return
+        orbitRadius = Math.max(4, Math.min(60, orbitRadius + event.deltaY * 0.01))
+        updateOrbitCamera()
+      }
+      const preventContextMenu = (event: MouseEvent) => event.preventDefault()
       renderer.domElement.addEventListener('pointerdown', pointerDown)
+      renderer.domElement.addEventListener('contextmenu', preventContextMenu)
+      renderer.domElement.addEventListener('wheel', wheel, { passive: true })
       window.addEventListener('pointermove', pointerMove)
       window.addEventListener('pointerup', pointerUp)
 
@@ -379,8 +442,13 @@ export default function GameViewport({
           if (scriptMovement) {
             const position = playerBody.translation()
             const x = Math.max(-7.2, Math.min(7.2, position.x + scriptMovement.x))
-            const y = Math.max(-3.5, Math.min(3.5, position.y + scriptMovement.y))
-            playerBody.setTranslation({ x, y, z: 0 }, true)
+            const y = dimension === '3D'
+              ? position.y
+              : Math.max(-3.5, Math.min(3.5, position.y + scriptMovement.y))
+            const z = dimension === '3D'
+              ? Math.max(-7.2, Math.min(7.2, position.z + scriptMovement.y))
+              : 0
+            playerBody.setTranslation({ x, y, z }, true)
             scriptMovement = null
           }
           if (scriptWorker && !scriptStepPending) {
@@ -428,7 +496,10 @@ export default function GameViewport({
           for (const item of crystals) {
             if (!item.mesh.visible) continue
             const crystalPosition = item.body.translation()
-            if (Math.hypot(position.x - crystalPosition.x, position.y - crystalPosition.y) < 0.85) {
+            const distance = dimension === '3D'
+              ? Math.hypot(position.x - crystalPosition.x, position.y - crystalPosition.y, position.z - crystalPosition.z)
+              : Math.hypot(position.x - crystalPosition.x, position.y - crystalPosition.y)
+            if (distance < 0.85) {
               item.mesh.visible = false
               collected += 1
               onCollect(collected)
@@ -445,6 +516,10 @@ export default function GameViewport({
         if (position && stateRef.current === 'Running') {
           playerMesh.position.set(position.x, position.y, position.z)
           if (!playerObject?.behavior?.trim()) playerMesh.rotation.y = spin * 0.8
+          if (dimension === '3D' && viewMode === 'Game' && camera instanceof THREE.PerspectiveCamera) {
+            cameraTarget.set(position.x, position.y, position.z)
+            updateOrbitCamera()
+          }
         } else if (position && stateRef.current === 'Title') {
           playerMesh.position.set(position.x, position.y, position.z)
         }
@@ -460,7 +535,7 @@ export default function GameViewport({
           }
           if (object.role === 'collectible' || id === playerObject?.id) continue
           mesh.visible = object.visible &&
-            (viewMode === 'Scene' || stateRef.current === 'Running')
+            (viewMode === 'Scene' || (stateRef.current === 'Running' && object.kind !== 'Camera'))
         }
         grid.visible = viewMode === 'Scene' && showGrid
         for (const item of crystals) {
@@ -475,6 +550,10 @@ export default function GameViewport({
       const resize = () => {
         if (!renderer || !mount) return
         renderer.setSize(mount.clientWidth, mount.clientHeight)
+        if (camera instanceof THREE.PerspectiveCamera) {
+          camera.aspect = mount.clientWidth / Math.max(1, mount.clientHeight)
+          camera.updateProjectionMatrix()
+        }
       }
       window.addEventListener('resize', resize)
 
@@ -483,6 +562,8 @@ export default function GameViewport({
         window.removeEventListener('keydown', keyDown)
         window.removeEventListener('keyup', keyUp)
         renderer?.domElement.removeEventListener('pointerdown', pointerDown)
+        renderer?.domElement.removeEventListener('contextmenu', preventContextMenu)
+        renderer?.domElement.removeEventListener('wheel', wheel)
         window.removeEventListener('pointermove', pointerMove)
         window.removeEventListener('pointerup', pointerUp)
         window.clearTimeout(scriptStepTimeout)
@@ -508,7 +589,7 @@ export default function GameViewport({
       scriptWorker?.terminate()
       world?.free()
     }
-  }, [restartKey, onCollect, onTime, onEnd, onScriptError, objects, duration, goalCount, script, viewMode, activeTool, onSelect, onTransform, showGrid])
+  }, [restartKey, onCollect, onTime, onEnd, onScriptError, objects, dimension, duration, goalCount, script, viewMode, activeTool, onSelect, onTransform, showGrid])
 
   return <div className="game-viewport" ref={mountRef} aria-label="Game viewport" />
 }

@@ -2,11 +2,17 @@ import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/anal
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app'
 import { getAuth, signInAnonymously, signOut, type Auth, type User } from 'firebase/auth'
 import {
+  collection,
   doc,
   getDoc,
+  getDocs,
   getFirestore,
+  query,
   serverTimestamp,
   setDoc,
+  Timestamp,
+  where,
+  type DocumentData,
   type Firestore,
 } from 'firebase/firestore'
 import { getDownloadURL, getStorage, ref, uploadBytes, type FirebaseStorage } from 'firebase/storage'
@@ -86,11 +92,35 @@ export function subscribeToFirebaseAuth(callback: (user: User | null) => void): 
   return firebase.auth.onAuthStateChanged(callback)
 }
 
+function fromFirebaseProject(data: DocumentData): VeyraProject {
+  const updatedAt = data.updatedAt instanceof Timestamp
+    ? data.updatedAt.toDate().toISOString()
+    : typeof data.updatedAt === 'string'
+      ? data.updatedAt
+      : new Date(0).toISOString()
+  return { ...data, updatedAt } as VeyraProject
+}
+
 export async function loadFirebaseProject(id: string): Promise<VeyraProject | undefined> {
   const firebase = getFirebaseClient()
   if (!firebase) return undefined
   const snapshot = await getDoc(doc(firebase.firestore, 'projects', id))
-  return snapshot.exists() ? snapshot.data() as VeyraProject : undefined
+  return snapshot.exists() ? fromFirebaseProject(snapshot.data()) : undefined
+}
+
+export async function listFirebaseProjects(ownerId: string): Promise<VeyraProject[]> {
+  const firebase = getFirebaseClient()
+  if (!firebase) return []
+  if (firebase.auth.currentUser?.uid !== ownerId) {
+    throw new Error('Sign in to the account that owns these projects')
+  }
+
+  const snapshot = await getDocs(query(
+    collection(firebase.firestore, 'projects'),
+    where('ownerId', '==', ownerId),
+  ))
+  return snapshot.docs.map((project) => fromFirebaseProject(project.data()))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 
 export async function saveFirebaseProject(project: VeyraProject): Promise<void> {
@@ -103,6 +133,110 @@ export async function saveFirebaseProject(project: VeyraProject): Promise<void> 
     ownerId,
     updatedAt: serverTimestamp(),
   }, { merge: true })
+}
+
+export async function publishFirebaseProject(project: VeyraProject): Promise<string> {
+  const firebase = getFirebaseClient()
+  if (!firebase) throw new Error('Firebase is not configured')
+
+  const ownerId = firebase.auth.currentUser?.uid
+  if (!ownerId) throw new Error('Sign in to Firebase before publishing')
+  if (!/^[a-zA-Z0-9_-]+$/.test(project.id)) {
+    throw new Error('Project ID must contain only letters, numbers, hyphens, and underscores')
+  }
+
+  const publishedRef = doc(firebase.firestore, 'publishedGames', project.id)
+  const existing = await getDoc(publishedRef)
+  if (existing.exists() && existing.data().ownerId !== ownerId) {
+    throw new Error('A different Firebase account already owns this project ID')
+  }
+
+  const projectFile = new Blob([JSON.stringify(project)], { type: 'application/json' })
+  const projectRef = ref(firebase.storage, `published-games/${project.id}/${ownerId}/project.json`)
+  await uploadBytes(projectRef, projectFile, {
+    contentType: 'application/json',
+    cacheControl: 'no-store',
+  })
+  const projectUrl = await getDownloadURL(projectRef)
+  await setDoc(publishedRef, {
+    id: project.id,
+    name: project.name,
+    title: project.title ?? project.name,
+    projectUrl,
+    ownerId,
+    publishedAt: serverTimestamp(),
+  })
+
+  const shareUrl = new URL(window.location.href)
+  shareUrl.search = ''
+  shareUrl.searchParams.set('play', project.id)
+  shareUrl.hash = ''
+  return shareUrl.toString()
+}
+
+export async function loadPublishedFirebaseProject(id: string): Promise<VeyraProject> {
+  const firebase = getFirebaseClient()
+  if (!firebase) throw new Error('Firebase is not configured')
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('The published game link is invalid')
+
+  const snapshot = await getDoc(doc(firebase.firestore, 'publishedGames', id))
+  if (!snapshot.exists()) throw new Error('This game is not published or the link is invalid')
+  const projectUrl = snapshot.data().projectUrl
+  if (typeof projectUrl !== 'string' || !projectUrl) {
+    throw new Error('The published game data is unavailable')
+  }
+  const parsedUrl = new URL(projectUrl)
+  const storagePath = decodeURIComponent(parsedUrl.pathname)
+  if (
+    parsedUrl.hostname !== 'firebasestorage.googleapis.com' ||
+    !storagePath.includes(`/published-games/${id}/`)
+  ) {
+    throw new Error('The published game data URL is invalid')
+  }
+
+  const response = await fetch(projectUrl)
+  if (!response.ok) throw new Error(`Could not load published game data (${response.status})`)
+  const project: unknown = await response.json()
+  if (!isPublishedProject(project, id)) throw new Error('The published game data is invalid')
+  return project as VeyraProject
+}
+
+function isPublishedProject(project: unknown, expectedId: string): boolean {
+  if (
+    typeof project !== 'object' || project === null ||
+    !('id' in project) || project.id !== expectedId ||
+    !('name' in project) || typeof project.name !== 'string' ||
+    !('objects' in project) || !Array.isArray(project.objects) ||
+    !project.objects.every(isPublishedSceneObject) ||
+    !('script' in project) || typeof project.script !== 'string'
+  ) return false
+
+  if ('dimension' in project && project.dimension !== undefined && project.dimension !== '2D' && project.dimension !== '3D') {
+    return false
+  }
+  if ('gameCode' in project && project.gameCode !== undefined && typeof project.gameCode !== 'string') {
+    return false
+  }
+  return true
+}
+
+function isPublishedSceneObject(object: unknown): boolean {
+  if (typeof object !== 'object' || object === null) return false
+  const candidate = object as Record<string, unknown>
+  const validKinds = ['Camera', 'Sprite', 'Light', 'Script', 'Empty', 'Cube', 'Sphere', 'Cylinder']
+  const isVector = (value: unknown) =>
+    Array.isArray(value) && value.length === 3 && value.every((part) => typeof part === 'number' && Number.isFinite(part))
+
+  return typeof candidate.id === 'string' &&
+    typeof candidate.name === 'string' &&
+    typeof candidate.kind === 'string' && validKinds.includes(candidate.kind) &&
+    isVector(candidate.position) &&
+    typeof candidate.visible === 'boolean' &&
+    (candidate.rotation === undefined || isVector(candidate.rotation)) &&
+    (candidate.scale === undefined || isVector(candidate.scale)) &&
+    (candidate.color === undefined || typeof candidate.color === 'string') &&
+    (candidate.imageData === undefined || typeof candidate.imageData === 'string') &&
+    (candidate.behavior === undefined || typeof candidate.behavior === 'string')
 }
 
 export async function uploadFirebaseAsset(

@@ -2,14 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import GameViewport from './components/GameViewport'
 import GameCodeWorkspace from './components/GameCodeWorkspace'
 import LocalAiAssistant from './components/LocalAiAssistant'
+import ProjectHub from './components/ProjectHub'
+import PublishedGame from './components/PublishedGame'
 import type { AiEdit } from './lib/ai-edits'
 import { downloadStandaloneGame } from './lib/export'
 import { blankGameCode, createSandboxedGameDocument } from './lib/game-code'
 import { createObjectScriptWorker, createPlayerScriptWorker } from './lib/script-runtime'
 import { listLocalProjects, loadProject, saveProject } from './lib/storage'
-import type { EditorMode, RunState, SceneObject, VeyraProject } from './types'
+import type { EditorMode, ProjectDimension, RunState, SceneObject, VeyraProject } from './types'
+import { isRenderableObject } from './types'
 import {
   isFirebaseConfigured,
+  listFirebaseProjects,
+  publishFirebaseProject,
   signInFirebaseGuest,
   signOutFirebase,
   subscribeToFirebaseAuth,
@@ -41,6 +46,8 @@ function normalizeSceneObjects(objects: SceneObject[]): SceneObject[] {
 }
 
 export default function App() {
+  const [publishedGameId] = useState(() => new URLSearchParams(window.location.search).get('play'))
+  const [appScreen, setAppScreen] = useState<'hub' | 'editor' | 'published'>(() => publishedGameId ? 'published' : 'hub')
   const [objects, setObjects] = useState(initialObjects)
   const [selectedId, setSelectedId] = useState('camera')
   const [editorMode, setEditorMode] = useState<EditorMode>('edit')
@@ -62,6 +69,7 @@ export default function App() {
   ])
   const [projectName, setProjectName] = useState('Untitled Game')
   const [projectId, setProjectId] = useState('untitled-game')
+  const [projectDimension, setProjectDimension] = useState<ProjectDimension>('2D')
   const [gameTitle, setGameTitle] = useState('Untitled Game')
   const [goalCount, setGoalCount] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -72,19 +80,33 @@ export default function App() {
   const [activeTool, setActiveTool] = useState<'Move' | 'Rotate' | 'Scale'>('Move')
   const [showGrid, setShowGrid] = useState(true)
   const [localProjects, setLocalProjects] = useState<VeyraProject[]>([])
+  const [cloudProjects, setCloudProjects] = useState<VeyraProject[]>([])
+  const [localProjectsLoading, setLocalProjectsLoading] = useState(true)
+  const [cloudProjectsLoading, setCloudProjectsLoading] = useState(false)
+  const [localProjectsError, setLocalProjectsError] = useState('')
+  const [cloudError, setCloudError] = useState('')
+  const [hubError, setHubError] = useState('')
   const [saving, setSaving] = useState(false)
   const [firebaseUserId, setFirebaseUserId] = useState<string | null>(null)
   const [cloudStatus, setCloudStatus] = useState(isFirebaseConfigured() ? 'Not signed in' : 'Local only')
   const [uploadedAssets, setUploadedAssets] = useState<{ name: string; url: string }[]>([])
+  const [publishedLink, setPublishedLink] = useState('')
+  const [publishMessage, setPublishMessage] = useState('')
   const assetInputRef = useRef<HTMLInputElement>(null)
   const projectInputRef = useRef<HTMLInputElement>(null)
   const spriteInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     listLocalProjects()
-      .then(setLocalProjects)
+      .then((projects) => {
+        setLocalProjects(projects)
+        setLocalProjectsLoading(false)
+      })
       .catch((error: unknown) => {
-        setConsoleLines((lines) => [...lines, error instanceof Error ? `Project list failed: ${error.message}` : 'Project list failed'])
+        setLocalProjectsLoading(false)
+        const message = error instanceof Error ? error.message : 'Project list failed'
+        setLocalProjectsError(message)
+        setConsoleLines((lines) => [...lines, `Project list failed: ${message}`])
       })
   }, [])
 
@@ -92,6 +114,30 @@ export default function App() {
     setFirebaseUserId(user?.uid ?? null)
     setCloudStatus(user ? `Cloud: ${user.uid.slice(0, 8)}…` : isFirebaseConfigured() ? 'Not signed in' : 'Local only')
   }), [])
+
+  useEffect(() => {
+    if (!firebaseUserId || !isFirebaseConfigured()) {
+      setCloudProjects([])
+      setCloudError('')
+      setCloudProjectsLoading(false)
+      return
+    }
+
+    let active = true
+    setCloudProjectsLoading(true)
+    setCloudError('')
+    listFirebaseProjects(firebaseUserId)
+      .then((projects) => { if (active) setCloudProjects(projects) })
+      .catch((error: unknown) => {
+        if (!active) return
+        const message = error instanceof Error ? error.message : 'Firebase projects could not be loaded'
+        setCloudError(message)
+        setConsoleLines((lines) => [...lines, `Cloud project list failed: ${message}`])
+      })
+      .finally(() => { if (active) setCloudProjectsLoading(false) })
+
+    return () => { active = false }
+  }, [firebaseUserId, appScreen])
 
   const selected = objects.find((object) => object.id === selectedId) ?? objects[0]
 
@@ -111,6 +157,7 @@ export default function App() {
       title: gameTitle,
       duration,
       goalCount,
+      dimension: projectDimension,
       ...(gameCode !== null ? { gameCode } : {}),
     }
     try {
@@ -122,17 +169,18 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [addLine, firebaseUserId, objects, projectName, script, gameTitle, duration, goalCount, projectId, gameCode])
+  }, [addLine, firebaseUserId, objects, projectName, script, gameTitle, duration, goalCount, projectId, gameCode, projectDimension])
 
   const startRun = () => {
-    const collectibleCount = objects.filter((object) => object.kind === 'Sprite' && object.role === 'collectible' && object.visible).length
+    const collectibleCount = objects.filter((object) => isRenderableObject(object) && object.role === 'collectible' && object.visible).length
     if (collectibleCount < goalCount) {
       addLine(`Cannot start: goal is ${goalCount}, but scene has ${collectibleCount} visible collectibles`)
       setBottomTab('Console')
       return
     }
     const hasVisiblePlayer = objects.some((object) =>
-      object.kind === 'Sprite' && object.visible && object.role !== 'collectible')
+      isRenderableObject(object) && object.visible &&
+      (object.role === 'player' || (projectDimension === '2D' && object.role !== 'collectible')))
     if (goalCount > 0 && !hasVisiblePlayer) {
       addLine('Cannot start: add a visible player sprite before setting a collection goal')
       setBottomTab('Console')
@@ -279,12 +327,12 @@ export default function App() {
       }
     }
 
-    const players = nextObjects.filter((object) => object.kind === 'Sprite' && object.role === 'player')
+    const players = nextObjects.filter((object) => isRenderableObject(object) && object.role === 'player')
     if (playerCountChanged && (players.length > 1 || objects.some((object) => object.role === 'player') && !players.length)) {
       throw new Error('The game must keep exactly one player sprite after these edits.')
     }
     const collectibleCount = nextObjects.filter((object) =>
-      object.kind === 'Sprite' && object.role === 'collectible' && object.visible).length
+      isRenderableObject(object) && object.role === 'collectible' && object.visible).length
     if (collectionCountChanged && nextGoal > collectibleCount) {
       throw new Error(`The goal is ${nextGoal}, but the edited scene has only ${collectibleCount} visible collectibles.`)
     }
@@ -318,9 +366,13 @@ export default function App() {
       ...current,
       {
         id,
-        name: kind === 'Sprite' ? (role === 'player' ? 'Player' : role === 'collectible' ? 'Collectible' : 'Sprite') : `New ${kind}`,
+        name: isRenderableObject({ kind })
+          ? (role === 'player' ? 'Player' : role === 'collectible' ? 'Collectible' : kind)
+          : `New ${kind}`,
         kind,
-        position: [((index % 4) - 1.5) * 2, (index % 3 - 1) * 2, 0],
+        position: projectDimension === '3D'
+          ? [((index % 4) - 1.5) * 2, 0, Math.floor(index / 4) * 2]
+          : [((index % 4) - 1.5) * 2, (index % 3 - 1) * 2, 0],
         visible: true,
         color: role === 'collectible' ? '#f7e04b' : role === 'player' ? '#19d3f0' : '#7a5cf0',
         role,
@@ -365,6 +417,7 @@ export default function App() {
       title: gameTitle,
       duration,
       goalCount,
+      dimension: projectDimension,
       ...(gameCode !== null ? { gameCode } : {}),
     }
     try {
@@ -376,18 +429,32 @@ export default function App() {
   }
 
   const signIn = async () => {
-    const user = await signInFirebaseGuest()
-    if (user) addLine(`Signed in to Firebase as guest ${user.uid.slice(0, 8)}…`)
+    try {
+      const user = await signInFirebaseGuest()
+      if (user) addLine(`Signed in to Firebase as guest ${user.uid.slice(0, 8)}…`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Firebase sign-in failed'
+      setCloudError(message)
+      setPublishMessage(message)
+      addLine(message)
+    }
   }
 
   const signOut = async () => {
-    await signOutFirebase()
-    addLine('Signed out of Firebase')
+    try {
+      await signOutFirebase()
+      addLine('Signed out of Firebase')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Firebase sign-out failed'
+      setCloudError(message)
+      setPublishMessage(message)
+      addLine(message)
+    }
   }
 
   const uploadAsset = async (file: File) => {
     try {
-      const uploaded = await uploadFirebaseAsset('signal-scout', file)
+      const uploaded = await uploadFirebaseAsset(projectId, file)
       setUploadedAssets((current) => [...current, uploaded])
       addLine(`Uploaded ${uploaded.name} to Firebase Storage`)
     } catch (error) {
@@ -395,14 +462,18 @@ export default function App() {
     }
   }
 
-  const newProject = () => {
+  const newProject = (dimension: ProjectDimension = '2D') => {
     const newId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
       : `project-${Date.now()}`
     setProjectId(newId)
+    setProjectDimension(dimension)
     setProjectName('Untitled Game')
     setGameTitle('Untitled Game')
-    setObjects([{ id: 'camera', name: 'Main Camera', kind: 'Camera', position: [0, 2, 16], visible: true }])
+    setObjects([{
+      id: 'camera', name: 'Main Camera', kind: 'Camera',
+      position: dimension === '3D' ? [0, 3, 10] : [0, 2, 16], visible: true,
+    }])
     setSelectedId('camera')
     setDuration(0)
     setGoalCount(0)
@@ -410,22 +481,24 @@ export default function App() {
     setCompiledScript(starterScript)
     setScriptStatus('Compiled')
     setBehaviorStatus('')
-    setGameCode(blankGameCode)
+    setGameCode(dimension === '3D' ? null : blankGameCode)
     setPreviewDocument(null)
     stopRun()
-    setViewMode('Code')
-    addLine('Created a new blank project')
+    setViewMode(dimension === '3D' ? 'Scene' : 'Code')
+    addLine(`Created a new ${dimension} project`)
   }
 
   const openProject = async (id: string) => {
     try {
       const project = await loadProject(id)
       if (!project) {
+        setHubError('Project could not be found')
         addLine('Project could not be found')
         return
       }
       setProjectId(project.id)
       setProjectName(project.name)
+      setProjectDimension(project.dimension ?? '2D')
       setGameTitle(project.title ?? project.name)
       setObjects(normalizeSceneObjects(project.objects))
       setScript(project.script)
@@ -439,9 +512,13 @@ export default function App() {
       setMenuOpen(null)
       stopRun()
       setViewMode(project.gameCode !== undefined ? 'Code' : 'Scene')
+      setHubError('')
+      setAppScreen('editor')
       addLine(`Opened ${project.name}`)
     } catch (error) {
-      addLine(error instanceof Error ? `Open failed: ${error.message}` : 'Open failed')
+      const message = error instanceof Error ? error.message : 'Open failed'
+      setHubError(message)
+      addLine(`Open failed: ${message}`)
     }
   }
 
@@ -453,6 +530,7 @@ export default function App() {
       }
       setProjectId(project.id)
       setProjectName(project.name)
+      setProjectDimension(project.dimension ?? '2D')
       setGameTitle(project.title ?? project.name)
       setObjects(normalizeSceneObjects(project.objects))
       setScript(project.script ?? '')
@@ -464,6 +542,7 @@ export default function App() {
       setPreviewDocument(null)
       setSelectedId(project.objects[0]?.id ?? '')
       setViewMode(project.gameCode !== undefined ? 'Code' : 'Scene')
+      setAppScreen('editor')
       setMenuOpen(null)
       addLine(`Imported ${project.name}`)
     } catch (error) {
@@ -475,7 +554,7 @@ export default function App() {
     const project: VeyraProject = {
       id: projectId, name: projectName, title: gameTitle, objects, script,
       ...(gameCode !== null ? { gameCode } : {}),
-      duration, goalCount, updatedAt: new Date().toISOString(),
+      duration, goalCount, dimension: projectDimension, updatedAt: new Date().toISOString(),
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }))
     const link = document.createElement('a')
@@ -556,7 +635,59 @@ export default function App() {
     setPreviewDocument(createSandboxedGameDocument(source))
   }
 
+  const publishCurrentProject = async () => {
+    if (!firebaseUserId) {
+      setPublishMessage('Sign in to Firebase before publishing.')
+      return
+    }
+    const project: VeyraProject = {
+      id: projectId,
+      name: projectName,
+      objects,
+      script,
+      updatedAt: new Date().toISOString(),
+      ownerId: firebaseUserId,
+      title: gameTitle,
+      duration,
+      goalCount,
+      dimension: projectDimension,
+      ...(gameCode !== null ? { gameCode } : {}),
+    }
+    setSaving(true)
+    setPublishMessage('')
+    try {
+      await saveProject(project)
+      setLocalProjects(await listLocalProjects())
+      const link = await publishFirebaseProject(project)
+      setPublishedLink(link)
+      addLine('Project saved privately and published to Firebase')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Publishing failed'
+      setPublishMessage(message)
+      addLine(`Publish failed: ${message}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const copyPublishedLink = async () => {
+    try {
+      await navigator.clipboard.writeText(publishedLink)
+      setPublishMessage('Share link copied')
+    } catch (error) {
+      setPublishMessage(error instanceof Error ? `Could not copy link: ${error.message}` : 'Could not copy link')
+    }
+  }
+
+  const goToHub = () => {
+    if (publishedGameId) {
+      window.history.replaceState(null, '', window.location.pathname)
+    }
+    setAppScreen('hub')
+  }
+
   useEffect(() => {
+    if (appScreen !== 'editor') return
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
@@ -574,13 +705,45 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  })
+  }, [appScreen, editorMode, save, togglePause])
+
+  if (appScreen === 'published' && publishedGameId) {
+    return <PublishedGame id={publishedGameId} onHome={goToHub} />
+  }
+
+  if (appScreen === 'hub') {
+    return (
+      <ProjectHub
+        localProjects={localProjects}
+        cloudProjects={cloudProjects}
+        firebaseConfigured={isFirebaseConfigured()}
+        firebaseUserId={firebaseUserId}
+        localProjectsLoading={localProjectsLoading}
+        cloudProjectsLoading={cloudProjectsLoading}
+        localError={localProjectsError}
+        cloudError={cloudError}
+        actionError={hubError}
+        onNew={(dimension) => {
+          setHubError('')
+          newProject(dimension)
+          setAppScreen('editor')
+        }}
+        onOpen={(id) => {
+          setHubError('')
+          void openProject(id)
+        }}
+        onSignIn={() => { void signIn() }}
+        onSignOut={() => { void signOut() }}
+      />
+    )
+  }
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="brand-group">
           <a className="back-link" href="../index.html" aria-label="Back to main site" title="Back to main site">← Back</a>
+          <button className="back-link hub-link" onClick={goToHub}>Projects</button>
           <div className="brand"><img className="brand-mark" src="./veyra-logo.png" alt="" /><strong>VEYRA</strong></div>
         </div>
         <nav className="menu">
@@ -649,6 +812,14 @@ export default function App() {
               {firebaseUserId ? 'Cloud ✓' : 'Cloud'}
             </button>
           ) : null}
+          <button
+            className="publish-button"
+            title={firebaseUserId ? 'Save privately and publish a public game link' : 'Sign in to Firebase to publish'}
+            onClick={() => firebaseUserId ? void publishCurrentProject() : void signIn()}
+            disabled={!isFirebaseConfigured() || saving}
+          >
+            {saving ? '…' : 'Publish'}
+          </button>
           <button className="ai-button" onClick={() => { setMenuOpen(null); setAiOpen(true) }}>AI Helper</button>
         </div>
       </header>
@@ -664,6 +835,15 @@ export default function App() {
               <button onClick={() => createObject('Sprite', 'player')}>Player</button>
               <button onClick={() => createObject('Sprite', 'collectible')}>Collectible</button>
               <button onClick={() => createObject('Sprite', 'decor')}>Sprite</button>
+              {projectDimension === '3D' && (
+                <>
+                  <button onClick={() => createObject('Cube', 'player')}>Player Cube</button>
+                  <button onClick={() => createObject('Cube', 'collectible')}>Collectible Cube</button>
+                  <button onClick={() => createObject('Cube')}>Cube</button>
+                  <button onClick={() => createObject('Sphere')}>Sphere</button>
+                  <button onClick={() => createObject('Cylinder')}>Cylinder</button>
+                </>
+              )}
               <button onClick={() => createObject('Script')}>Script</button>
               <button onClick={() => createObject('Camera')}>Camera</button>
               <button onClick={() => createObject('Light')}>Light</button>
@@ -727,6 +907,7 @@ export default function App() {
               onSelect={selectObject}
               onTransform={updateObject}
               showGrid={showGrid}
+              dimension={projectDimension}
             />
             }
             {viewMode === 'Code' && (
@@ -959,9 +1140,38 @@ export default function App() {
         </div>
       )}
 
+      {publishedLink && (
+        <div className="publish-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) {
+            setPublishedLink('')
+            setPublishMessage('')
+          }
+        }}>
+          <section className="publish-dialog" role="dialog" aria-modal="true" aria-labelledby="publish-title">
+            <button className="publish-close" onClick={() => { setPublishedLink(''); setPublishMessage('') }} aria-label="Close">×</button>
+            <span className="screen-kicker">Live on Veyra</span>
+            <h2 id="publish-title">Your game is published</h2>
+            <p>Anyone with this link can play your game.</p>
+            <input aria-label="Public game link" readOnly value={publishedLink} onFocus={(event) => event.currentTarget.select()} />
+            <div className="publish-actions">
+              <button onClick={() => void copyPublishedLink()}>Copy link</button>
+              <a href={publishedLink} target="_blank" rel="noreferrer">Open game</a>
+            </div>
+            {publishMessage && <small>{publishMessage}</small>}
+          </section>
+        </div>
+      )}
+
+      {publishMessage && !publishedLink && (
+        <div className="publish-toast" role="status">
+          <span>{publishMessage}</span>
+          <button onClick={() => setPublishMessage('')} aria-label="Dismiss">×</button>
+        </div>
+      )}
+
       <footer className="statusbar">
         <div><span className="status-dot" /> WebGL2 ready · Rapier WASM ready · {cloudStatus}</div>
-        <div>{projectName} · {viewMode === 'Code' ? 'Code game' : 'Scene project'} · <button onClick={exportGame}>Export HTML5</button></div>
+        <div>{projectName} · {projectDimension} · {viewMode === 'Code' ? 'Code game' : 'Scene project'} · <button onClick={exportGame}>Export HTML5</button></div>
       </footer>
     </div>
   )
