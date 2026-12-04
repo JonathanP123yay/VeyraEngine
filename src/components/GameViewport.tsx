@@ -130,7 +130,6 @@ export default function GameViewport({ runState, onCollect, onTime, onEnd, resta
         frame = requestAnimationFrame(animate)
 
         if (stateRef.current === 'Running' && playerBody) {
-          const velocity = playerBody.linvel()
           const speed = 7
           let vx = 0
           let vy = 0
@@ -138,7 +137,12 @@ export default function GameViewport({ runState, onCollect, onTime, onEnd, resta
           if (keys.has('d') || keys.has('arrowright')) vx += speed
           if (keys.has('w') || keys.has('arrowup')) vy += speed
           if (keys.has('s') || keys.has('arrowdown')) vy -= speed
-          playerBody.setLinvel({ x: vx, y: vy, z: 0 }, true)
+          if (vx !== 0 || vy !== 0) {
+            const position = playerBody.translation()
+            const x = Math.max(-7.2, Math.min(7.2, position.x + vx * delta))
+            const y = Math.max(-3.5, Math.min(3.5, position.y + vy * delta))
+            playerBody.setTranslation({ x, y, z: 0 }, true)
+          }
 
           remaining -= delta
           hudTimer += delta
@@ -164,7 +168,6 @@ export default function GameViewport({ runState, onCollect, onTime, onEnd, resta
           }
         }
 
-        world?.step()
         spin += delta
         const position = playerBody?.translation()
         if (position) {

@@ -38,6 +38,8 @@ start.onclick=()=>{reset();running=true;screen.classList.add('hidden')}})();`
   const link = document.createElement('a')
   link.href = url
   link.download = 'signal-scout-html5.zip'
+  document.body.appendChild(link)
   link.click()
-  URL.revokeObjectURL(url)
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
