@@ -8,7 +8,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg'],
+      includeAssets: ['veyra-logo.png'],
       manifest: {
         name: 'Veyra Engine',
         short_name: 'Veyra',
@@ -17,7 +17,7 @@ export default defineConfig({
         background_color: '#11131a',
         display: 'standalone',
         icons: [
-          { src: './favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }
+          { src: './veyra-logo.png', sizes: '151x154', type: 'image/png', purpose: 'any' }
         ]
       },
       workbox: {

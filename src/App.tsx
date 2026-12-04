@@ -549,7 +549,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand"><span className="brand-mark">V</span><strong>VEYRA</strong></div>
+        <div className="brand"><img className="brand-mark" src="./veyra-logo.png" alt="" /><strong>VEYRA</strong></div>
         <nav className="menu">
           <button onClick={() => setMenuOpen(menuOpen === 'File' ? null : 'File')}>File</button>
           <button onClick={() => setMenuOpen(menuOpen === 'Edit' ? null : 'Edit')}>Edit</button>

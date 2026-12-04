@@ -29,9 +29,7 @@ button { color: inherit; cursor: pointer; }
 }
 .brand { display: flex; align-items: center; gap: 8px; letter-spacing: .12em; font-size: 13px; }
 .brand-mark {
-  width: 24px; height: 24px; display: grid; place-items: center;
-  border-radius: 7px; background: #19d3f0; color: #081018; font-size: 15px;
-  box-shadow: 0 0 18px #19d3f044;
+  width: 24px; height: 24px; object-fit: contain; image-rendering: pixelated;
 }
 .menu { display: flex; align-items: center; }
 .menu button, .mode-tabs button, .bottom-tabs button {
