@@ -50,17 +50,35 @@ firebase deploy --only hosting
 The Firebase configuration remains optional; static builds work locally without
 Firebase credentials.
 
-## Play the demo
+## Create and play a game
 
-Use WASD or the arrow keys to move the cyan Signal Scout. Collect all five yellow
-crystals before the 45-second timer reaches zero. Restart from the win or lose
-screen without leaving Play mode.
+Choose **File > New project**, then use **GameObject** to add a player, collectibles,
+sprites, lights, cameras, and empty objects. Select an object to edit its name,
+transform, color, and visibility in the Inspector. Drag objects in Scene view with
+the Move, Rotate, or Scale tool; the numeric transform fields are also editable.
+Set the game title, timer, and collection goal in Game Settings. The visible
+collectible count must meet the goal before Play mode can start.
+
+Use **WASD** or the arrow keys to move the player. Collect the required objects
+before the timer expires. The default project is Signal Scout, but new projects
+can be authored, saved locally, reopened, and exported independently.
+
+### Player scripts
+
+Select the **Player Controller** object to edit its script. Scripts use JavaScript
+class syntax and run in a Web Worker; **Compile Script** validates and applies
+the changes. The supported API is `Input.axis("Horizontal")`,
+`Input.axis("Vertical")`, and `this.move(horizontal, vertical, deltaTime)`.
+Define `update(deltaTime)` and set a numeric `speed` property. TypeScript-only
+syntax, modules, and a general-purpose engine API are not supported yet.
 
 ## Export
 
-Choose **Export HTML5** in the status bar to download `signal-scout-html5.zip`.
-The ZIP contains a self-contained static game that can be hosted on GitHub Pages,
-Netlify, Cloudflare Pages, or any static web host.
+Choose **Export HTML5** in the status bar to download a ZIP containing the
+standalone game. Host its files on GitHub Pages, Netlify, Cloudflare Pages, or
+any static web host. The exported runtime supports the authored title, timer,
+player, sprite decorations, collectible positions/colors, and player movement
+speed. It does not execute editor scripts or include full scene physics.
 
 ## Firebase
 

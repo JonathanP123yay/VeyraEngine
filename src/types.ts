@@ -3,9 +3,12 @@ export type SceneObject = {
   name: string
   kind: 'Camera' | 'Sprite' | 'Light' | 'Script' | 'Empty'
   position: [number, number, number]
+  rotation?: [number, number, number]
+  scale?: [number, number, number]
   visible: boolean
   color?: string
   role?: 'player' | 'collectible' | 'decor'
+  imageData?: string
 }
 
 export type EditorMode = 'edit' | 'play' | 'paused'

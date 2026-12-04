@@ -51,3 +51,15 @@ export async function loadProject(id: string): Promise<VeyraProject | undefined>
 
   return loadFirebaseProject(id)
 }
+
+export async function listLocalProjects(): Promise<VeyraProject[]> {
+  const db = await openDatabase()
+  const projects = await new Promise<VeyraProject[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly')
+    const request = tx.objectStore(STORE_NAME).getAll()
+    request.onsuccess = () => resolve(request.result as VeyraProject[])
+    request.onerror = () => reject(request.error)
+  })
+  db.close()
+  return projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+}

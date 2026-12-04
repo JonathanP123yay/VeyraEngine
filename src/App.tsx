@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import GameViewport from './components/GameViewport'
 import { downloadStandaloneGame } from './lib/export'
-import { loadProject, saveProject } from './lib/storage'
+import { createPlayerScriptWorker } from './lib/script-runtime'
+import { listLocalProjects, loadProject, saveProject } from './lib/storage'
 import type { EditorMode, RunState, SceneObject, VeyraProject } from './types'
 import {
   isFirebaseConfigured,
@@ -23,6 +24,26 @@ const initialObjects: SceneObject[] = [
   { id: 'crystal-5', name: 'Crystal 5', kind: 'Sprite', position: [6.0, 1.8, 0], visible: true, color: '#f7e04b', role: 'collectible' },
 ]
 
+const starterScript = `class Player extends Script {
+  speed = 7;
+
+  update(deltaTime) {
+    this.move(Input.axis("Horizontal"), Input.axis("Vertical"), deltaTime);
+  }
+}`
+
+function normalizeSceneObjects(objects: SceneObject[]): SceneObject[] {
+  const sprites = objects.filter((object) => object.kind === 'Sprite')
+  if (!sprites.length || sprites.some((object) => object.role)) return objects
+
+  const player = sprites.find((object) => object.id === 'player' || /player|scout/i.test(object.name)) ?? sprites[0]
+  return objects.map((object) => {
+    if (object.kind !== 'Sprite') return object
+    const role: SceneObject['role'] = object.id === player.id ? 'player' : 'collectible'
+    return { ...object, role }
+  })
+}
+
 export default function App() {
   const [objects, setObjects] = useState(initialObjects)
   const [selectedId, setSelectedId] = useState('player')
@@ -32,38 +53,47 @@ export default function App() {
   const [time, setTime] = useState(45)
   const [restartKey, setRestartKey] = useState(0)
   const [bottomTab, setBottomTab] = useState<'Project' | 'Console'>('Project')
-  const [script, setScript] = useState(`class Player extends Script {
-  speed = 7;
-
-  update(deltaTime) {
-    this.move(Input.axis("Horizontal"), deltaTime);
-  }
-}`)
+  const [script, setScript] = useState(starterScript)
+  const [compiledScript, setCompiledScript] = useState(starterScript)
+  const [scriptStatus, setScriptStatus] = useState('Compiled')
   const [consoleLines, setConsoleLines] = useState([
     'Veyra runtime initialized',
     'Renderer: WebGL2',
     'Physics: Rapier WASM',
   ])
   const [projectName, setProjectName] = useState('Signal Scout')
+  const [projectId, setProjectId] = useState('signal-scout')
   const [gameTitle, setGameTitle] = useState('Signal Scout')
   const [goalCount, setGoalCount] = useState(5)
   const [duration, setDuration] = useState(45)
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState<'File' | 'Edit' | 'View' | 'Tools' | null>(null)
+  const [viewMode, setViewMode] = useState<'Scene' | 'Game'>('Scene')
+  const [activeTool, setActiveTool] = useState<'Move' | 'Rotate' | 'Scale'>('Move')
+  const [showGrid, setShowGrid] = useState(true)
+  const [localProjects, setLocalProjects] = useState<VeyraProject[]>([])
   const [saving, setSaving] = useState(false)
   const [firebaseUserId, setFirebaseUserId] = useState<string | null>(null)
   const [cloudStatus, setCloudStatus] = useState(isFirebaseConfigured() ? 'Not signed in' : 'Local only')
   const [uploadedAssets, setUploadedAssets] = useState<{ name: string; url: string }[]>([])
   const assetInputRef = useRef<HTMLInputElement>(null)
+  const projectInputRef = useRef<HTMLInputElement>(null)
+  const spriteInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    loadProject('signal-scout').then((project) => {
+    Promise.all([loadProject('signal-scout'), listLocalProjects()]).then(([project, projects]) => {
+      setLocalProjects(projects)
       if (project) {
+        setProjectId(project.id)
         setProjectName(project.name)
-        setObjects(project.objects ?? initialObjects)
+        setObjects(normalizeSceneObjects(project.objects ?? initialObjects))
         setGameTitle(project.title ?? project.name)
         setDuration(project.duration ?? 45)
         setGoalCount(project.goalCount ?? 5)
-        setScript(project.script ?? script)
+        if (project.script) {
+          setScript(project.script)
+          setCompiledScript(project.script)
+        }
       }
     })
   }, [])
@@ -82,7 +112,7 @@ export default function App() {
   const save = useCallback(async () => {
     setSaving(true)
     const project: VeyraProject = {
-      id: 'signal-scout',
+      id: projectId,
       name: projectName,
       objects,
       script,
@@ -92,23 +122,37 @@ export default function App() {
       duration,
       goalCount,
     }
-    await saveProject(project)
-    addLine(firebaseUserId ? 'Project saved locally and to Firebase' : 'Project saved to IndexedDB')
-    setTimeout(() => setSaving(false), 350)
-  }, [addLine, firebaseUserId, objects, projectName, script, gameTitle, duration, goalCount])
+    try {
+      await saveProject(project)
+      setLocalProjects(await listLocalProjects())
+      addLine(firebaseUserId ? 'Project saved locally and to Firebase' : 'Project saved to IndexedDB')
+    } catch (error) {
+      addLine(error instanceof Error ? `Save failed: ${error.message}` : 'Save failed')
+    } finally {
+      setSaving(false)
+    }
+  }, [addLine, firebaseUserId, objects, projectName, script, gameTitle, duration, goalCount, projectId])
 
   const startRun = () => {
+    const collectibleCount = objects.filter((object) => object.kind === 'Sprite' && object.role === 'collectible' && object.visible).length
+    if (collectibleCount < goalCount) {
+      addLine(`Cannot start: goal is ${goalCount}, but scene has ${collectibleCount} visible collectibles`)
+      setBottomTab('Console')
+      return
+    }
     setRestartKey((key) => key + 1)
     setCount(0)
     setTime(duration)
     setRunState('Running')
     setEditorMode('play')
+    setViewMode('Game')
     addLine('Play mode started')
   }
 
   const stopRun = () => {
     setEditorMode('edit')
     setRunState('Title')
+    setViewMode('Scene')
     setCount(0)
     setTime(duration)
     setRestartKey((key) => key + 1)
@@ -137,9 +181,19 @@ export default function App() {
 
   const collect = useCallback((nextCount: number) => setCount(nextCount), [])
   const updateTime = useCallback((nextTime: number) => setTime(nextTime), [])
+  const reportScriptError = useCallback((message: string) => {
+    addLine(`Script runtime error: ${message}`)
+    setBottomTab('Console')
+  }, [addLine])
+  const selectObject = useCallback((id: string) => setSelectedId(id), [])
+  const updateObject = useCallback((id: string, patch: Partial<Pick<SceneObject, 'position' | 'rotation' | 'scale'>>) => {
+    setObjects((current) => current.map((object) => object.id === id ? { ...object, ...patch } : object))
+  }, [])
 
   const createObject = (kind: SceneObject['kind'] = 'Empty', role?: SceneObject['role']) => {
-    const id = `object-${objects.length + 1}`
+    const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `object-${Date.now()}`
     const index = objects.length
     setObjects((current) => [
       ...current,
@@ -162,11 +216,28 @@ export default function App() {
     if (objects.length === 1) return
     setObjects((current) => current.filter((object) => object.id !== selectedId))
     setSelectedId(objects.find((object) => object.id !== selectedId)?.id ?? 'camera')
+    addLine(`Deleted ${selected?.name ?? 'object'}`)
+  }
+
+  const duplicateSelected = () => {
+    if (!selected) return
+    const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `object-${Date.now()}`
+    setObjects((current) => [...current, {
+      ...selected,
+      id,
+      name: `${selected.name} Copy`,
+      position: [selected.position[0] + 0.75, selected.position[1] + 0.5, selected.position[2]],
+    }])
+    setSelectedId(id)
+    setMenuOpen(null)
+    addLine(`Duplicated ${selected.name}`)
   }
 
   const exportGame = async () => {
     const project: VeyraProject = {
-      id: 'signal-scout',
+      id: projectId,
       name: projectName,
       objects,
       script,
@@ -176,8 +247,12 @@ export default function App() {
       duration,
       goalCount,
     }
-    await downloadStandaloneGame(project)
-    addLine('Standalone HTML5 export downloaded')
+    try {
+      await downloadStandaloneGame(project)
+      addLine('Standalone HTML5 export downloaded')
+    } catch (error) {
+      addLine(error instanceof Error ? `Game export failed: ${error.message}` : 'Game export failed')
+    }
   }
 
   const signIn = async () => {
@@ -201,38 +276,197 @@ export default function App() {
   }
 
   const newProject = () => {
+    const newId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `project-${Date.now()}`
+    setProjectId(newId)
     setProjectName('Untitled Game')
     setGameTitle('Untitled Game')
     setObjects([
       { id: 'camera', name: 'Main Camera', kind: 'Camera', position: [0, 2, 16], visible: true },
       { id: 'player', name: 'Player', kind: 'Sprite', position: [0, 0, 0], visible: true, color: '#19d3f0', role: 'player' },
+      { id: 'controller', name: 'Player Controller', kind: 'Script', position: [0, 0, 0], visible: true },
+      { id: 'collectible-1', name: 'Collectible 1', kind: 'Sprite', position: [3, 1, 0], visible: true, color: '#f7e04b', role: 'collectible' },
     ])
     setSelectedId('player')
     setDuration(45)
-    setGoalCount(5)
-    setScript(`class Player extends Script {
-  speed = 7;
-
-  update(deltaTime) {
-    this.move(Input.axis("Horizontal"), deltaTime);
-  }
-}`)
+    setGoalCount(1)
+    setScript(starterScript)
+    setCompiledScript(starterScript)
+    setScriptStatus('Compiled')
     stopRun()
     addLine('Created a new blank project')
   }
+
+  const openProject = async (id: string) => {
+    try {
+      const project = await loadProject(id)
+      if (!project) {
+        addLine('Project could not be found')
+        return
+      }
+      setProjectId(project.id)
+      setProjectName(project.name)
+      setGameTitle(project.title ?? project.name)
+      setObjects(normalizeSceneObjects(project.objects))
+      setScript(project.script)
+      setCompiledScript(project.script)
+      setScriptStatus('Compiled')
+      setDuration(project.duration ?? 45)
+      setGoalCount(project.goalCount ?? 1)
+      setSelectedId(project.objects[0]?.id ?? '')
+      setMenuOpen(null)
+      stopRun()
+      addLine(`Opened ${project.name}`)
+    } catch (error) {
+      addLine(error instanceof Error ? `Open failed: ${error.message}` : 'Open failed')
+    }
+  }
+
+  const importProjectFile = async (file: File) => {
+    try {
+      const project = JSON.parse(await file.text()) as VeyraProject
+      if (!project.id || !Array.isArray(project.objects) || typeof project.name !== 'string') {
+        throw new Error('File is not a valid Veyra project')
+      }
+      setProjectId(project.id)
+      setProjectName(project.name)
+      setGameTitle(project.title ?? project.name)
+      setObjects(normalizeSceneObjects(project.objects))
+      setScript(project.script ?? '')
+      setCompiledScript(project.script ?? '')
+      setScriptStatus('Imported')
+      setDuration(project.duration ?? 45)
+      setGoalCount(project.goalCount ?? 1)
+      setSelectedId(project.objects[0]?.id ?? '')
+      setMenuOpen(null)
+      addLine(`Imported ${project.name}`)
+    } catch (error) {
+      addLine(error instanceof Error ? `Import failed: ${error.message}` : 'Import failed')
+    }
+  }
+
+  const exportProjectFile = () => {
+    const project: VeyraProject = {
+      id: projectId, name: projectName, title: gameTitle, objects, script,
+      duration, goalCount, updatedAt: new Date().toISOString(),
+    }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${projectName.replace(/[^a-z0-9-_]/gi, '-')}.veyra.json`
+    link.click()
+    URL.revokeObjectURL(url)
+    addLine('Project JSON exported')
+  }
+
+  const importSprite = async (file: File) => {
+    try {
+      if (!file.type.startsWith('image/')) {
+        addLine('Choose an image file to import')
+        return
+      }
+
+      const imageData = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read image'))
+        reader.onerror = () => reject(reader.error ?? new Error('Could not read image'))
+        reader.readAsDataURL(file)
+      })
+      const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `sprite-${Date.now()}`
+      setObjects((current) => [...current, {
+        id, name: file.name.replace(/\.[^.]+$/, ''), kind: 'Sprite',
+        position: [0, 0, 0], visible: true, color: '#ffffff', role: 'decor', imageData,
+      }])
+      setSelectedId(id)
+      addLine(`Imported image ${file.name}`)
+    } catch (error) {
+      addLine(error instanceof Error ? `Image import failed: ${error.message}` : 'Image import failed')
+    }
+  }
+
+  const compileScript = async () => {
+    try {
+      const worker = await createPlayerScriptWorker(script)
+      worker.terminate()
+      setCompiledScript(script)
+      setScriptStatus('Compiled successfully')
+      addLine('Player script compiled in an isolated Web Worker')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Script compilation failed'
+      setScriptStatus(`Error: ${message}`)
+      addLine(`Script compile failed: ${message}`)
+      setBottomTab('Console')
+    }
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        void save()
+      } else if (event.key === 'Delete' && editorMode === 'edit') {
+        removeSelected()
+      } else if (event.code === 'Space' && editorMode !== 'edit' && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
+        event.preventDefault()
+        togglePause()
+      } else if (event.key === 'Escape') {
+        setMenuOpen(null)
+        setCreateMenuOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="brand"><span className="brand-mark">V</span><strong>VEYRA</strong></div>
         <nav className="menu">
-          <button onClick={newProject}>File</button>
-          <button>Edit</button>
-          <button>View</button>
+          <button onClick={() => setMenuOpen(menuOpen === 'File' ? null : 'File')}>File</button>
+          <button onClick={() => setMenuOpen(menuOpen === 'Edit' ? null : 'Edit')}>Edit</button>
+          <button onClick={() => setMenuOpen(menuOpen === 'View' ? null : 'View')}>View</button>
           <button onClick={() => setCreateMenuOpen((open) => !open)}>GameObject</button>
-          <button>Assets</button>
-          <button>Tools</button>
+          <button onClick={() => spriteInputRef.current?.click()}>Assets</button>
+          <button onClick={() => setMenuOpen(menuOpen === 'Tools' ? null : 'Tools')}>Tools</button>
         </nav>
+        {menuOpen && (
+          <div className="top-menu">
+            {menuOpen === 'File' && (
+              <>
+                <button onClick={() => { newProject(); setMenuOpen(null) }}>New project</button>
+                <button onClick={() => { void save(); setMenuOpen(null) }}>Save project <kbd>Ctrl+S</kbd></button>
+                <label className="menu-label">Open local project
+                  <select value="" onChange={(event) => void openProject(event.target.value)}>
+                    <option value="" disabled>{localProjects.length ? 'Select project…' : 'No saved projects'}</option>
+                    {localProjects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+                  </select>
+                </label>
+                <button onClick={() => projectInputRef.current?.click()}>Import project JSON</button>
+                <button onClick={exportProjectFile}>Export project JSON</button>
+              </>
+            )}
+            {menuOpen === 'Edit' && (
+              <>
+                <button onClick={duplicateSelected} disabled={!selected}>Duplicate selected</button>
+                <button onClick={() => { removeSelected(); setMenuOpen(null) }} disabled={objects.length <= 1}>Delete selected <kbd>Del</kbd></button>
+              </>
+            )}
+            {menuOpen === 'View' && (
+              <>
+                <button onClick={() => { setViewMode('Scene'); setMenuOpen(null) }}>Scene view</button>
+                <button onClick={() => { setViewMode('Game'); setMenuOpen(null) }}>Game preview</button>
+                <button onClick={() => setShowGrid((value) => !value)}>{showGrid ? 'Hide grid' : 'Show grid'}</button>
+              </>
+            )}
+            {menuOpen === 'Tools' && (['Move', 'Rotate', 'Scale'] as const).map((tool) => (
+              <button key={tool} className={activeTool === tool ? 'chosen' : ''} onClick={() => { setActiveTool(tool); setMenuOpen(null) }}>{tool} tool</button>
+            ))}
+          </div>
+        )}
         <div className="top-actions">
           <button className="icon-button" title="Pause" onClick={togglePause} disabled={editorMode === 'edit'}>
             {editorMode === 'paused' ? '▶' : 'Ⅱ'}
@@ -264,6 +498,7 @@ export default function App() {
               <button onClick={() => createObject('Sprite', 'player')}>Player</button>
               <button onClick={() => createObject('Sprite', 'collectible')}>Collectible</button>
               <button onClick={() => createObject('Sprite', 'decor')}>Sprite</button>
+              <button onClick={() => createObject('Script')}>Script</button>
               <button onClick={() => createObject('Camera')}>Camera</button>
               <button onClick={() => createObject('Light')}>Light</button>
               <button onClick={() => createObject('Empty')}>Empty</button>
@@ -286,8 +521,18 @@ export default function App() {
 
         <section className="center-column">
           <div className="viewport-toolbar">
-            <div className="mode-tabs"><button className="active">Scene</button><button>Game</button></div>
-            <div className="viewport-tools"><button>↖</button><button>✥</button><button>⟳</button><button>□</button></div>
+            <div className="mode-tabs">
+              {(['Scene', 'Game'] as const).map((mode) => (
+                <button key={mode} className={viewMode === mode ? 'active' : ''} onClick={() => setViewMode(mode)}>{mode}</button>
+              ))}
+            </div>
+            <div className="viewport-tools">
+              {(['Move', 'Rotate', 'Scale'] as const).map((tool) => (
+                <button key={tool} title={`${tool} tool`} className={activeTool === tool ? 'active' : ''} onClick={() => setActiveTool(tool)}>
+                  {tool === 'Move' ? '✥' : tool === 'Rotate' ? '⟳' : '□'}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="viewport">
             <GameViewport
@@ -295,13 +540,21 @@ export default function App() {
               onCollect={collect}
               onTime={updateTime}
               onEnd={endRun}
+              onScriptError={reportScriptError}
               restartKey={restartKey}
               objects={objects}
               duration={duration}
               goalCount={goalCount}
+              script={compiledScript}
+              selectedId={selectedId}
+              viewMode={viewMode}
+              activeTool={activeTool}
+              onSelect={selectObject}
+              onTransform={updateObject}
+              showGrid={showGrid}
             />
 
-            {runState === 'Title' && (
+            {runState === 'Title' && viewMode === 'Game' && (
               <div className="game-screen title-screen">
                 <div className="screen-kicker">Veyra Play Mode</div>
                 <h1>{gameTitle}</h1>
@@ -356,6 +609,31 @@ export default function App() {
                     event.target.value = ''
                   }}
                 />
+                <button className="asset-folder" onClick={() => spriteInputRef.current?.click()}>
+                  Import image
+                </button>
+                <input
+                  ref={spriteInputRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    if (file) void importSprite(file)
+                    event.target.value = ''
+                  }}
+                />
+                <input
+                  ref={projectInputRef}
+                  type="file"
+                  accept=".json,.veyra.json,application/json"
+                  hidden
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    if (file) void importProjectFile(file)
+                    event.target.value = ''
+                  }}
+                />
                 {uploadedAssets.map((asset) => (
                   <a className="asset-card" key={asset.url} href={asset.url} target="_blank" rel="noreferrer">
                     <span>FX</span><b>{asset.name}</b>
@@ -375,6 +653,7 @@ export default function App() {
           <div className="panel-heading"><span>Inspector</span><button onClick={removeSelected}>⋮</button></div>
           <section className="inspector-section project-settings">
             <h3>Game Settings <span>⌃</span></h3>
+            <label>Project <input value={projectName} onChange={(event) => setProjectName(event.target.value)} /></label>
             <label>Title <input value={gameTitle} onChange={(event) => setGameTitle(event.target.value)} /></label>
             <label>Duration <input type="number" min="5" max="600" value={duration} onChange={(event) => setDuration(Math.max(5, Number(event.target.value) || 5))} /></label>
             <label>Goal <input type="number" min="1" max="100" value={goalCount} onChange={(event) => setGoalCount(Math.max(1, Number(event.target.value) || 1))} /></label>
@@ -387,32 +666,49 @@ export default function App() {
               </div>
               <section className="inspector-section">
                 <h3>Transform <span>⌃</span></h3>
-                <div className="vector-row">
-                  {(['X', 'Y', 'Z'] as const).map((axis, axisIndex) => (
-                    [
-                      <b key={`axis-${axis}`}>{axis}</b>,
-                      <input
-                        key={`value-${axis}`}
-                        type="number"
-                        value={selected.position[axisIndex]}
-                        onChange={(event) => {
-                          const value = Number(event.target.value) || 0
-                          setObjects((current) => current.map((object) => {
-                            if (object.id !== selected.id) return object
-                            const position: [number, number, number] = [...object.position]
-                            position[axisIndex] = value
-                            return { ...object, position }
-                          }))
-                        }}
-                      />,
-                    ]
-                  ))}
-                </div>
+                {(['position', 'rotation', 'scale'] as const).map((field) => {
+                  const value = selected[field] ?? (field === 'scale' ? [1, 1, 1] : [0, 0, 0])
+                  return (
+                    <div className="transform-field" key={field}>
+                      <span>{field}</span>
+                      <div className="vector-row">
+                        {(['X', 'Y', 'Z'] as const).map((axis, axisIndex) => (
+                          [
+                            <b key={`${field}-${axis}`}>{axis}</b>,
+                            <input
+                              key={`${field}-value-${axis}`}
+                              type="number"
+                              step={field === 'rotation' ? 5 : 0.1}
+                              value={value[axisIndex]}
+                              onChange={(event) => {
+                                const next: [number, number, number] = [...value]
+                                next[axisIndex] = Number(event.target.value) || 0
+                                updateObject(selected.id, { [field]: next })
+                              }}
+                            />,
+                          ]
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })}
               </section>
               <section className="inspector-section">
                 <h3>{selected.kind === 'Script' ? 'Script Component' : 'Renderer'} <span>⌃</span></h3>
                 {selected.kind === 'Script' ? (
-                  <textarea className="script-editor" value={script} onChange={(event) => setScript(event.target.value)} spellCheck={false} />
+                  <div>
+                    <textarea
+                      className="script-editor"
+                      value={script}
+                      onChange={(event) => {
+                        setScript(event.target.value)
+                        setScriptStatus('Modified · compile to apply')
+                      }}
+                      spellCheck={false}
+                    />
+                    <button className="compile-button" onClick={compileScript}>Compile Script</button>
+                    <div className={`script-status ${scriptStatus.startsWith('Error') ? 'error' : ''}`}>{scriptStatus}</div>
+                  </div>
                 ) : (
                   <>
                     <label>Color <input type="color" value={selected.color ?? '#19d3f0'} onChange={(event) => setObjects((current) => current.map((object) => object.id === selected.id ? { ...object, color: event.target.value } : object))} /></label>

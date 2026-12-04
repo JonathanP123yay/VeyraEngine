@@ -6,6 +6,7 @@ export async function downloadStandaloneGame(project?: VeyraProject) {
   const title = project?.title ?? project?.name ?? 'Signal Scout'
   const duration = project?.duration ?? 45
   const goalCount = project?.goalCount ?? 5
+  const fileName = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'veyra-game'
   const player = project?.objects.find((object) => object.role === 'player') ??
     project?.objects.find((object) => object.kind === 'Sprite')
   const collectibles = (project?.objects ?? [])
@@ -18,9 +19,23 @@ export async function downloadStandaloneGame(project?: VeyraProject) {
     x: Math.round(480 + object.position[0] * 60),
     y: Math.round(270 - object.position[1] * 54),
     color: object.color ?? '#f7e04b',
+    imageData: object.imageData,
   }))
   const playerPosition = player?.position ?? [0, 0, 0]
   const playerColor = player?.color ?? '#19d3f0'
+  const speed = Number(project?.script.match(/\bspeed\s*=\s*(\d+(?:\.\d+)?)/)?.[1] ?? 7)
+  const decorations = (project?.objects ?? [])
+    .filter((object) => object.kind === 'Sprite' && object.id !== player?.id && object.role !== 'collectible')
+    .map((object) => ({
+      x: Math.round(480 + object.position[0] * 60),
+      y: Math.round(270 - object.position[1] * 54),
+      color: object.color ?? '#7a5cf0',
+      imageData: object.imageData,
+    }))
+
+  if (project && exportedCollectibles.length < goalCount) {
+    throw new Error(`Goal requires ${goalCount} collectibles, but the scene has ${exportedCollectibles.length}`)
+  }
 
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -39,13 +54,15 @@ canvas{display:block;width:100%;aspect-ratio:16/9;background:#10162a}
 button{border:0;border-radius:8px;padding:12px 22px;background:#19d3f0;color:#07111a;font-weight:900;text-transform:uppercase;cursor:pointer}`
 
   const js = `(function(){const c=document.querySelector('#canvas'),x=c.getContext('2d'),screen=document.querySelector('#screen'),score=document.querySelector('#score'),start=document.querySelector('#start');
-const config={duration:${duration},goal:${exportedCollectibles.length},player:{x:${Math.round(480 + playerPosition[0] * 60)},y:${Math.round(270 - playerPosition[1] * 54)},color:${JSON.stringify(playerColor)}},crystals:${JSON.stringify(positions)}};
+const config={duration:${duration},speed:${Number.isFinite(speed) ? speed : 7},goal:${exportedCollectibles.length},player:{x:${Math.round(480 + playerPosition[0] * 60)},y:${Math.round(270 - playerPosition[1] * 54)},color:${JSON.stringify(playerColor)},imageData:${JSON.stringify(player?.imageData ?? '')}},crystals:${JSON.stringify(positions)},decorations:${JSON.stringify(decorations)}};
 let player={x:config.player.x,y:config.player.y,r:18,vx:0,vy:0},keys={},crystals=[],count=0,time=config.duration,running=false,last=performance.now();
+const images=new Map();function imageFor(data){if(!data)return null;if(!images.has(data)){const image=new Image();image.src=data;images.set(data,image)}return images.get(data)}
 function reset(){player={x:config.player.x,y:config.player.y,r:18,vx:0,vy:0};crystals=config.crystals.map(q=>({...q,r:10,spin:Math.random()*6}));count=0;time=config.duration;score.textContent='0 / '+config.goal}
 reset();addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
-function loop(now){const dt=Math.min((now-last)/1000,.033);last=now;if(running){time-=dt;if(keys.w||keys.arrowup)player.vy-=900*dt;if(keys.s||keys.arrowdown)player.vy+=900*dt;if(keys.a||keys.arrowleft)player.vx-=900*dt;if(keys.d||keys.arrowright)player.vx+=900*dt;player.vx*=.94;player.vy*=.94;player.x+=player.vx*dt;player.y+=player.vy*dt;player.x=Math.max(20,Math.min(940,player.x));player.y=Math.max(20,Math.min(520,player.y));crystals=crystals.filter(q=>{if(Math.hypot(player.x-q.x,player.y-q.y)<28){count++;score.textContent=count+' / '+config.goal;return false}return true});if(count===config.goal){running=false;screen.classList.remove('hidden');screen.querySelector('h1').textContent='Objective complete';start.textContent='Play again'}if(time<=0){running=false;screen.classList.remove('hidden');screen.querySelector('h1').textContent='Time expired';start.textContent='Try again'}}
+function loop(now){const dt=Math.min((now-last)/1000,.033);last=now;if(running){time-=dt;const force=900*dt*(config.speed/7);if(keys.w||keys.arrowup)player.vy-=force;if(keys.s||keys.arrowdown)player.vy+=force;if(keys.a||keys.arrowleft)player.vx-=force;if(keys.d||keys.arrowright)player.vx+=force;player.vx*=.94;player.vy*=.94;player.x+=player.vx*dt;player.y+=player.vy*dt;player.x=Math.max(20,Math.min(940,player.x));player.y=Math.max(20,Math.min(520,player.y));crystals=crystals.filter(q=>{if(Math.hypot(player.x-q.x,player.y-q.y)<28){count++;score.textContent=count+' / '+config.goal;return false}return true});if(count===config.goal){running=false;screen.classList.remove('hidden');screen.querySelector('h1').textContent='Objective complete';start.textContent='Play again'}if(time<=0){running=false;screen.classList.remove('hidden');screen.querySelector('h1').textContent='Time expired';start.textContent='Try again'}}
 x.fillStyle='#10162a';x.fillRect(0,0,c.width,c.height);x.fillStyle='#253057';for(let i=0;i<c.width;i+=48)x.fillRect(i,0,1,c.height);for(let i=0;i<c.height;i+=48)x.fillRect(0,i,c.width,1);
-crystals.forEach(q=>{x.save();x.translate(q.x,q.y);x.rotate(now/800+q.spin);x.fillStyle=q.color||'#f7e04b';x.fillRect(-q.r,-q.r,q.r*2,q.r*2);x.restore()});x.fillStyle=config.player.color||'#19d3f0';x.beginPath();x.arc(player.x,player.y,player.r,0,Math.PI*2);x.fill();x.fillStyle='#f037a5';x.beginPath();x.arc(player.x+7,player.y-7,5,0,Math.PI*2);x.fill();x.fillStyle='#eef7ff';x.font='700 18px system-ui';x.fillText('TIME '+Math.max(0,time).toFixed(1),18,32);requestAnimationFrame(loop)}requestAnimationFrame(loop);
+config.decorations.forEach(q=>{const image=imageFor(q.imageData);if(image&&image.complete)x.drawImage(image,q.x-27,q.y-27,54,54);else{x.fillStyle=q.color;x.fillRect(q.x-20,q.y-20,40,40)}});
+crystals.forEach(q=>{x.save();x.translate(q.x,q.y);x.rotate(now/800+q.spin);const image=imageFor(q.imageData);if(image&&image.complete)x.drawImage(image,-q.r,-q.r,q.r*2,q.r*2);else{x.fillStyle=q.color||'#f7e04b';x.fillRect(-q.r,-q.r,q.r*2,q.r*2)}x.restore()});const playerImage=imageFor(config.player.imageData);if(playerImage&&playerImage.complete)x.drawImage(playerImage,player.x-player.r,player.y-player.r,player.r*2,player.r*2);else{x.fillStyle=config.player.color||'#19d3f0';x.beginPath();x.arc(player.x,player.y,player.r,0,Math.PI*2);x.fill();x.fillStyle='#f037a5';x.beginPath();x.arc(player.x+7,player.y-7,5,0,Math.PI*2);x.fill()}x.fillStyle='#eef7ff';x.font='700 18px system-ui';x.fillText('TIME '+Math.max(0,time).toFixed(1),18,32);requestAnimationFrame(loop)}requestAnimationFrame(loop);
 start.onclick=()=>{reset();running=true;screen.classList.add('hidden')}})();`
 
   zip.file('index.html', html)
@@ -54,13 +71,13 @@ start.onclick=()=>{reset();running=true;screen.classList.add('hidden')}})();`
   if (project) {
     zip.file('game-data/project.json', JSON.stringify(project, null, 2))
   }
-  zip.file('README.txt', 'Signal Scout standalone HTML5 export. Host these files on any static web server.')
+  zip.file('README.txt', `${title} standalone HTML5 export. Host these files on any static web server.`)
 
   const blob = await zip.generateAsync({ type: 'blob' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = 'signal-scout-html5.zip'
+  link.download = `${fileName}-html5.zip`
   document.body.appendChild(link)
   link.click()
   link.remove()
