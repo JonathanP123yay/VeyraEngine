@@ -120,8 +120,16 @@ function getEntryScriptFileId(project: VeyraProject, files: GameScriptFile[], la
     files.find((file) => file.language === language)?.id ?? null
 }
 
+function createIframeEmbedCode(publishedLink: string): string {
+  const embedUrl = new URL(publishedLink)
+  embedUrl.searchParams.set('embed', '1')
+  const escapedUrl = embedUrl.toString().replace(/&/g, '&amp;')
+  return `<iframe src="${escapedUrl}" title="Veyra game" width="800" height="600" loading="lazy" allow="fullscreen; gamepad" allowfullscreen></iframe>`
+}
+
 export default function App() {
   const [publishedGameId] = useState(() => new URLSearchParams(window.location.search).get('play'))
+  const [publishedGameEmbedded] = useState(() => new URLSearchParams(window.location.search).get('embed') === '1')
   const [appScreen, setAppScreen] = useState<'hub' | 'editor' | 'published'>(() => publishedGameId ? 'published' : 'hub')
   const [objects, setObjects] = useState(initialObjects)
   const [selectedId, setSelectedId] = useState('camera')
@@ -1042,6 +1050,15 @@ export default function App() {
     }
   }
 
+  const copyEmbedCode = async () => {
+    try {
+      await navigator.clipboard.writeText(createIframeEmbedCode(publishedLink))
+      setPublishMessage('Embed code copied')
+    } catch (error) {
+      setPublishMessage(error instanceof Error ? `Could not copy embed code: ${error.message}` : 'Could not copy embed code')
+    }
+  }
+
   const goToHub = () => {
     if (publishedGameId) {
       window.history.replaceState(null, '', window.location.pathname)
@@ -1073,7 +1090,7 @@ export default function App() {
   }, [appScreen, editorMode, save, togglePause])
 
   if (appScreen === 'published' && publishedGameId) {
-    return <PublishedGame id={publishedGameId} onHome={goToHub} />
+    return <PublishedGame id={publishedGameId} embedded={publishedGameEmbedded} onHome={goToHub} />
   }
 
   if (appScreen === 'hub') {
@@ -1533,11 +1550,24 @@ export default function App() {
             <button className="publish-close" onClick={() => { setPublishedLink(''); setPublishMessage('') }} aria-label="Close">×</button>
             <span className="screen-kicker">Live on Veyra</span>
             <h2 id="publish-title">Your game is published</h2>
-            <p>Anyone with this link can play your game.</p>
+            <p>Anyone with this link can play your game. Use the embed code to add it to another website.</p>
             <input aria-label="Public game link" readOnly value={publishedLink} onFocus={(event) => event.currentTarget.select()} />
             <div className="publish-actions">
               <button onClick={() => void copyPublishedLink()}>Copy link</button>
               <a href={publishedLink} target="_blank" rel="noreferrer">Open game</a>
+            </div>
+            <label className="embed-code-field">
+              <span>Embed code</span>
+              <textarea
+                aria-label="Game iframe embed code"
+                readOnly
+                rows={3}
+                value={createIframeEmbedCode(publishedLink)}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+            </label>
+            <div className="publish-actions">
+              <button onClick={() => void copyEmbedCode()}>Copy embed code</button>
             </div>
             {publishMessage && <small>{publishMessage}</small>}
           </section>

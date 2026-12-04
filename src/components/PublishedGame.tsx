@@ -4,9 +4,18 @@ import { createSandboxedGameDocument } from '../lib/game-code'
 import { loadPublishedFirebaseProject } from '../lib/firebase'
 import type { VeyraProject } from '../types'
 
-export default function PublishedGame({ id, onHome }: { id: string; onHome: () => void }) {
+export default function PublishedGame({
+  id,
+  embedded = false,
+  onHome,
+}: {
+  id: string
+  embedded?: boolean
+  onHome: () => void
+}) {
   const [project, setProject] = useState<VeyraProject | null>(null)
   const [error, setError] = useState('')
+  const pageClass = embedded ? 'published-page published-page-embedded' : 'published-page'
 
   useEffect(() => {
     let active = true
@@ -23,8 +32,8 @@ export default function PublishedGame({ id, onHome }: { id: string; onHome: () =
 
   if (error) {
     return (
-      <main className="published-page">
-        <button className="published-home" onClick={onHome}>← Veyra Hub</button>
+      <main className={pageClass}>
+        {!embedded && <button className="published-home" onClick={onHome}>← Veyra Hub</button>}
         <section className="published-message">
           <span className="screen-kicker">Published game</span>
           <h1>Could not load game</h1>
@@ -36,8 +45,8 @@ export default function PublishedGame({ id, onHome }: { id: string; onHome: () =
 
   if (!project) {
     return (
-      <main className="published-page">
-        <button className="published-home" onClick={onHome}>← Veyra Hub</button>
+      <main className={pageClass}>
+        {!embedded && <button className="published-home" onClick={onHome}>← Veyra Hub</button>}
         <section className="published-message"><p>Loading published game…</p></section>
       </main>
     )
@@ -45,12 +54,14 @@ export default function PublishedGame({ id, onHome }: { id: string; onHome: () =
 
   if (typeof project.gameCode === 'string') {
     return (
-      <main className="published-page">
-        <header className="published-toolbar">
-          <button className="published-home" onClick={onHome}>← Veyra Hub</button>
-          <strong>{project.title ?? project.name}</strong>
-          <span>Made with Veyra</span>
-        </header>
+      <main className={pageClass}>
+        {!embedded && (
+          <header className="published-toolbar">
+            <button className="published-home" onClick={onHome}>← Veyra Hub</button>
+            <strong>{project.title ?? project.name}</strong>
+            <span>Made with Veyra</span>
+          </header>
+        )}
         <iframe
           className="published-code-frame"
           title={project.title ?? project.name}
@@ -62,12 +73,14 @@ export default function PublishedGame({ id, onHome }: { id: string; onHome: () =
   }
 
   return (
-    <main className="published-page">
-      <header className="published-toolbar">
-        <button className="published-home" onClick={onHome}>← Veyra Hub</button>
-        <strong>{project.title ?? project.name}</strong>
-        <span>Made with Veyra</span>
-      </header>
+    <main className={pageClass}>
+      {!embedded && (
+        <header className="published-toolbar">
+          <button className="published-home" onClick={onHome}>← Veyra Hub</button>
+          <strong>{project.title ?? project.name}</strong>
+          <span>Made with Veyra</span>
+        </header>
+      )}
       <div className="published-scene">
         <GameViewport
           runState="Running"

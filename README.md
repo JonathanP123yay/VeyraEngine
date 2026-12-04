@@ -58,6 +58,12 @@ For Firebase Hosting:
 firebase deploy --only hosting
 ```
 
+### Embed a published game
+
+Publish a game from the editor, then copy its iframe embed code from the publish
+dialog. The generated `src` retains the `/engine/` deployment path and opens the
+game in a minimal, full-frame view.
+
 The Firebase configuration remains optional; static builds work locally without
 Firebase credentials.
 

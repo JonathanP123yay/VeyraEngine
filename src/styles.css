@@ -467,6 +467,7 @@ button.asset-folder:disabled { opacity: .4; cursor: not-allowed; }
 .hub-footer { padding: 14px 20px; border-top: 1px solid #252a35; color: #68778b; font-size: 10px; text-align: center; }
 
 .published-page { position: fixed; inset: 0; display: grid; grid-template-rows: 44px minmax(0, 1fr); background: #080b12; }
+.published-page-embedded { grid-template-rows: minmax(0, 1fr); }
 .published-toolbar {
   position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between;
   gap: 12px; padding: 0 12px; border-bottom: 1px solid #252a35; background: #111720;
@@ -501,6 +502,12 @@ button.asset-folder:disabled { opacity: .4; cursor: not-allowed; }
 .publish-dialog input {
   width: 100%; min-width: 0; border: 1px solid #303746; border-radius: 5px;
   background: #0b0e14; color: #b6f0ff; padding: 9px; font: 10px ui-monospace, monospace;
+}
+.embed-code-field { display: grid; gap: 6px; color: #98a8bd; font-size: 11px; }
+.embed-code-field textarea {
+  width: 100%; min-width: 0; min-height: 64px; resize: vertical;
+  border: 1px solid #303746; border-radius: 5px; background: #0b0e14;
+  color: #b6f0ff; padding: 9px; font: 10px/1.5 ui-monospace, monospace;
 }
 .publish-actions { display: flex; align-items: center; gap: 8px; }
 .publish-actions button, .publish-actions a {
