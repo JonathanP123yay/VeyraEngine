@@ -12,6 +12,7 @@ npm run dev
 
 Open the URL shown by Vite. The editor includes:
 
+- A header Back link to the parent site's `../index.html`
 - A code-first workspace for complete, self-authored HTML/CSS/JavaScript games
 - A scene hierarchy and object selection
 - Per-object JavaScript behaviors, plus the legacy player controller script
