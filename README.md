@@ -113,6 +113,7 @@ Enable:
 
 The app keeps projects in IndexedDB first and synchronizes signed-in projects to
 Firestore. Asset uploads use Firebase Storage under the project and user path.
+Firebase Analytics is initialized when the browser supports it.
 Without Firebase configuration, Veyra remains fully usable as a local editor.
 
 Deployment rules are included in `firestore.rules` and `storage.rules`. Deploy

@@ -1,3 +1,4 @@
+import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/analytics'
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app'
 import { getAuth, signInAnonymously, signOut, type Auth, type User } from 'firebase/auth'
 import {
@@ -23,6 +24,7 @@ const env = import.meta.env
 const firebaseConfig = {
   apiKey: env.VITE_FIREBASE_API_KEY,
   authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
+  databaseURL: env.VITE_FIREBASE_DATABASE_URL,
   projectId: env.VITE_FIREBASE_PROJECT_ID,
   storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID,
@@ -47,6 +49,13 @@ export function getFirebaseClient(): FirebaseClient | undefined {
   if (client) return client
 
   const app = getApps().length ? getApp() : initializeApp(firebaseConfig)
+  if (firebaseConfig.measurementId) {
+    void isAnalyticsSupported().then((supported) => {
+      if (supported) getAnalytics(app)
+    }).catch((error: unknown) => {
+      console.error('Firebase Analytics could not be initialized', error)
+    })
+  }
   client = {
     app,
     auth: getAuth(app),
