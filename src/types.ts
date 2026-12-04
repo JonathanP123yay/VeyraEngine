@@ -9,6 +9,7 @@ export type SceneObject = {
   color?: string
   role?: 'player' | 'collectible' | 'decor'
   imageData?: string
+  behavior?: string
 }
 
 export type EditorMode = 'edit' | 'play' | 'paused'
@@ -24,4 +25,5 @@ export type VeyraProject = {
   title?: string
   duration?: number
   goalCount?: number
+  gameCode?: string
 }

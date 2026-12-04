@@ -75,7 +75,7 @@ button { color: inherit; cursor: pointer; }
 }
 .panel, .center-column { min-height: 0; background: #11141b; }
 .panel { border-right: 1px solid #252a35; }
-.inspector { border-right: 0; border-left: 1px solid #252a35; }
+.inspector { overflow: auto; border-right: 0; border-left: 1px solid #252a35; }
 .panel-heading {
   height: 34px; display: flex; align-items: center; justify-content: space-between;
   padding: 0 10px; border-bottom: 1px solid #252a35; color: #aeb8c7;
@@ -117,6 +117,31 @@ button { color: inherit; cursor: pointer; }
 .viewport-tools button { width: 28px; height: 28px; border: 0; background: transparent; color: #8792a3; }
 .viewport-tools button.active { color: #19d3f0; background: #1c2b3d; border-radius: 4px; }
 .game-viewport canvas { cursor: crosshair; }
+.game-code-workspace {
+  position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  background: #0b0e14;
+}
+.game-code-editor, .game-code-preview { min-width: 0; min-height: 0; display: grid; grid-template-rows: 38px minmax(0, 1fr); }
+.game-code-editor { border-right: 1px solid #252a35; }
+.game-code-heading {
+  display: flex; align-items: center; gap: 10px; padding: 0 10px;
+  border-bottom: 1px solid #252a35; background: #151922; font-size: 11px;
+}
+.game-code-heading span { flex: 1; color: #7f8a9b; font-size: 10px; }
+.game-code-heading .play-button { height: 26px; padding: 0 9px; font-size: 10px; }
+.game-code-input {
+  min-width: 0; min-height: 0; width: 100%; height: 100%; resize: none; border: 0;
+  background: #0b0e14; color: #c8d6e8; padding: 12px;
+  font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+  tab-size: 2;
+}
+.game-code-frame { width: 100%; height: 100%; border: 0; background: #fff; }
+.game-code-placeholder {
+  display: grid; align-content: center; justify-items: center; gap: 10px;
+  padding: 24px; color: #8190a3; text-align: center;
+}
+.game-code-placeholder strong { color: #dce5ef; font-size: 16px; }
+.behavior-help { margin: 0 0 8px; color: #8290a2; font-size: 10px; line-height: 1.45; }
 
 .viewport { position: relative; min-height: 0; overflow: hidden; background: #10162a; }
 .game-viewport { position: absolute; inset: 0; }

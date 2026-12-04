@@ -1,12 +1,32 @@
 import JSZip from 'jszip'
 import type { VeyraProject } from '../types'
 
+async function downloadZip(zip: JSZip, fileName: string) {
+  const blob = await zip.generateAsync({ type: 'blob' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export async function downloadStandaloneGame(project?: VeyraProject) {
   const zip = new JSZip()
   const title = project?.title ?? project?.name ?? 'Signal Scout'
+  const fileName = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'veyra-game'
+  if (project && typeof project.gameCode === 'string') {
+    zip.file('index.html', project.gameCode)
+    zip.file('game-data/project.json', JSON.stringify(project, null, 2))
+    zip.file('README.txt', `${title} standalone HTML5 game. Host index.html on any static web server.`)
+    await downloadZip(zip, `${fileName}-html5.zip`)
+    return
+  }
+
   const duration = project?.duration ?? 45
   const goalCount = project?.goalCount ?? 5
-  const fileName = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'veyra-game'
   const player = project?.objects.find((object) => object.role === 'player') ??
     project?.objects.find((object) => object.kind === 'Sprite')
   const collectibles = (project?.objects ?? [])
@@ -73,13 +93,5 @@ start.onclick=()=>{reset();running=true;screen.classList.add('hidden')}})();`
   }
   zip.file('README.txt', `${title} standalone HTML5 export. Host these files on any static web server.`)
 
-  const blob = await zip.generateAsync({ type: 'blob' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `${fileName}-html5.zip`
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  await downloadZip(zip, `${fileName}-html5.zip`)
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
 import type { RunState, SceneObject } from '../types'
-import { createPlayerScriptWorker } from '../lib/script-runtime'
+import { createObjectScriptWorker, createPlayerScriptWorker, type ScriptTransform } from '../lib/script-runtime'
 
 type Props = {
   runState: RunState
@@ -41,6 +41,7 @@ export default function GameViewport({
     let renderer: THREE.WebGLRenderer | null = null
     let playerBody: RAPIER.RigidBody | null = null
     let scriptWorker: Worker | null = null
+    const behaviorWorkers = new Map<string, { worker: Worker; pending: boolean; timeout: number; name: string }>()
     let scriptStepPending = false
     let scriptMovement: { x: number; y: number } | null = null
     let scriptStepTimeout = 0
@@ -86,8 +87,10 @@ export default function GameViewport({
       floorMesh.position.set(0, -4.1, 0)
       scene.add(floorMesh)
 
-      const playerObject = objects.find((object) => object.role === 'player' && object.visible) ??
-        objects.find((object) => object.kind === 'Sprite' && object.visible)
+      const playerObject = objects.find((object) =>
+        object.kind === 'Sprite' && object.role === 'player' && object.visible) ??
+        objects.find((object) =>
+          object.kind === 'Sprite' && object.role !== 'collectible' && object.visible)
       const playerStart = playerObject?.position ?? [0, 0, 0]
       const playerMesh: THREE.Object3D = playerObject?.imageData
         ? new THREE.Sprite(new THREE.SpriteMaterial({
@@ -109,6 +112,7 @@ export default function GameViewport({
       )
       scene.add(playerMesh)
       const objectMeshes = new Map<string, THREE.Object3D>()
+      const objectBodies = new Map<string, RAPIER.RigidBody>()
       if (playerObject) objectMeshes.set(playerObject.id, playerMesh)
       for (const object of objects) {
         if (object.id === playerObject?.id || object.role === 'collectible' || object.kind === 'Script' || !object.visible) continue
@@ -118,10 +122,10 @@ export default function GameViewport({
             const texture = new THREE.TextureLoader().load(object.imageData)
             mesh = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, color: object.color ?? '#ffffff' }))
           } else {
-          mesh = new THREE.Mesh(
-            new THREE.BoxGeometry(0.9, 0.9, 0.9),
-            new THREE.MeshStandardMaterial({ color: object.color ?? '#7a5cf0', roughness: 0.4 }),
-          )
+            mesh = new THREE.Mesh(
+              new THREE.BoxGeometry(0.9, 0.9, 0.9),
+              new THREE.MeshStandardMaterial({ color: object.color ?? '#7a5cf0', roughness: 0.4 }),
+            )
           }
         } else if (object.kind === 'Light') {
           mesh = new THREE.PointLight(object.color ?? '#f7e04b', 18, 8)
@@ -155,16 +159,18 @@ export default function GameViewport({
       )
       world.createCollider(RAPIER.ColliderDesc.cuboid(0.45, 0.45, 0.45).setRestitution(0.15), player)
       playerBody = player
+      if (playerObject) objectBodies.set(playerObject.id, player)
 
       const collectibleObjects = objects
         .filter((object) => object.kind === 'Sprite' && object.role === 'collectible' && object.visible)
-        .slice(0, Math.max(goalCount, 0))
-      const crystals: { body: RAPIER.RigidBody; mesh: THREE.Mesh }[] = []
+        .slice(0, goalCount > 0 ? goalCount : undefined)
+      const crystals: { body: RAPIER.RigidBody; mesh: THREE.Mesh; scripted: boolean }[] = []
       for (let index = 0; index < collectibleObjects.length; index += 1) {
         const object = collectibleObjects[index]
         const [x, y, z] = object.position
         const crystalBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z))
         world.createCollider(RAPIER.ColliderDesc.cuboid(0.42, 0.42, 0.42), crystalBody)
+        objectBodies.set(object.id, crystalBody)
         const crystal = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.48, 0),
           new THREE.MeshStandardMaterial({
@@ -178,7 +184,7 @@ export default function GameViewport({
         scene.add(crystal)
         crystal.userData.objectId = object.id
         objectMeshes.set(object.id, crystal)
-        crystals.push({ body: crystalBody, mesh: crystal })
+        crystals.push({ body: crystalBody, mesh: crystal, scripted: Boolean(object.behavior?.trim()) })
       }
 
       for (const objectMesh of objectMeshes.values()) {
@@ -247,35 +253,98 @@ export default function GameViewport({
       const keys = new Set<string>()
       const keyDown = (event: KeyboardEvent) => keys.add(event.key.toLowerCase())
       const keyUp = (event: KeyboardEvent) => keys.delete(event.key.toLowerCase())
+      const readAxes = () => ({
+        Horizontal: Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft')),
+        Vertical: Number(keys.has('w') || keys.has('arrowup')) - Number(keys.has('s') || keys.has('arrowdown')),
+      })
       window.addEventListener('keydown', keyDown)
       window.addEventListener('keyup', keyUp)
 
-      createPlayerScriptWorker(script).then((worker) => {
-        if (disposed) {
-          worker.terminate()
-          return
-        }
-        scriptWorker = worker
-        worker.onmessage = (event: MessageEvent<{ type: string; message?: string; movement?: { x: number; y: number } }>) => {
-          window.clearTimeout(scriptStepTimeout)
-          scriptStepPending = false
-          if (event.data.type === 'frame' && event.data.movement) {
-            scriptMovement = event.data.movement
-          } else if (event.data.type === 'error') {
+      if (!playerObject?.behavior?.trim()) {
+        createPlayerScriptWorker(script).then((worker) => {
+          if (disposed) {
+            worker.terminate()
+            return
+          }
+          scriptWorker = worker
+          worker.onmessage = (event: MessageEvent<{ type: string; message?: string; movement?: { x: number; y: number } }>) => {
+            window.clearTimeout(scriptStepTimeout)
+            scriptStepPending = false
+            if (event.data.type === 'frame' && event.data.movement) {
+              scriptMovement = event.data.movement
+            } else if (event.data.type === 'error') {
+              scriptWorker?.terminate()
+              scriptWorker = null
+              onScriptError(event.data.message ?? 'Script runtime error')
+            }
+          }
+          worker.onerror = (event) => {
             scriptWorker?.terminate()
             scriptWorker = null
-            onScriptError(event.data.message ?? 'Script runtime error')
+            window.clearTimeout(scriptStepTimeout)
+            onScriptError(event.message || 'Script worker failed')
           }
+        }).catch((error: unknown) => {
+          if (!disposed) onScriptError(error instanceof Error ? error.message : 'Script worker failed')
+        })
+      }
+
+      const isFiniteVector = (vector: unknown): vector is [number, number, number] =>
+        Array.isArray(vector) && vector.length === 3 &&
+        vector.every((value) => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 10000)
+      for (const object of objects) {
+        if (!object.visible || object.kind === 'Script' || !object.behavior?.trim()) continue
+        const transform: ScriptTransform = {
+          position: object.position,
+          rotation: object.rotation ?? [0, 0, 0],
+          scale: object.scale ?? [1, 1, 1],
         }
-        worker.onerror = (event) => {
-          scriptWorker?.terminate()
-          scriptWorker = null
-          window.clearTimeout(scriptStepTimeout)
-          onScriptError(event.message || 'Script worker failed')
-        }
-      }).catch((error: unknown) => {
-        if (!disposed) onScriptError(error instanceof Error ? error.message : 'Script worker failed')
-      })
+        createObjectScriptWorker(object.behavior, transform).then((worker) => {
+          if (disposed) {
+            worker.terminate()
+            return
+          }
+          const behavior = { worker, pending: false, timeout: 0, name: object.name }
+          behaviorWorkers.set(object.id, behavior)
+          worker.onmessage = (event: MessageEvent<{ type: string; message?: string; transform?: ScriptTransform }>) => {
+            window.clearTimeout(behavior.timeout)
+            behavior.pending = false
+            if (event.data.type === 'error') {
+              worker.terminate()
+              behaviorWorkers.delete(object.id)
+              onScriptError(`${object.name}: ${event.data.message ?? 'Behavior runtime error'}`)
+              return
+            }
+            const next = event.data.transform
+            if (event.data.type !== 'frame' || !next ||
+              !isFiniteVector(next.position) || !isFiniteVector(next.rotation) || !isFiniteVector(next.scale)) {
+              worker.terminate()
+              behaviorWorkers.delete(object.id)
+              onScriptError(`${object.name}: behavior returned an invalid transform`)
+              return
+            }
+            const mesh = objectMeshes.get(object.id)
+            if (!mesh) return
+            mesh.position.set(...next.position)
+            mesh.rotation.set(...next.rotation)
+            mesh.scale.set(...next.scale)
+            objectBodies.get(object.id)?.setTranslation(
+              { x: next.position[0], y: next.position[1], z: next.position[2] },
+              true,
+            )
+          }
+          worker.onerror = (event) => {
+            window.clearTimeout(behavior.timeout)
+            worker.terminate()
+            behaviorWorkers.delete(object.id)
+            onScriptError(`${object.name}: ${event.message || 'behavior worker failed'}`)
+          }
+        }).catch((error: unknown) => {
+          if (!disposed) {
+            onScriptError(`${object.name}: ${error instanceof Error ? error.message : 'behavior failed to compile'}`)
+          }
+        })
+      }
 
       let collected = 0
       let remaining = duration
@@ -306,6 +375,7 @@ export default function GameViewport({
         frame = requestAnimationFrame(animate)
 
         if (stateRef.current === 'Running' && playerBody) {
+          const axes = readAxes()
           if (scriptMovement) {
             const position = playerBody.translation()
             const x = Math.max(-7.2, Math.min(7.2, position.x + scriptMovement.x))
@@ -316,10 +386,7 @@ export default function GameViewport({
           if (scriptWorker && !scriptStepPending) {
             scriptStepPending = true
             scriptWorker.postMessage({
-              axes: {
-                Horizontal: Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft')),
-                Vertical: Number(keys.has('w') || keys.has('arrowup')) - Number(keys.has('s') || keys.has('arrowdown')),
-              },
+              axes,
               deltaTime: delta,
             })
             scriptStepTimeout = window.setTimeout(() => {
@@ -331,14 +398,28 @@ export default function GameViewport({
             }, 250)
           }
 
-          remaining -= delta
-          hudTimer += delta
-          if (hudTimer > 0.1) {
-            onTime(Math.max(0, remaining))
-            hudTimer = 0
+          for (const [id, behavior] of behaviorWorkers) {
+            if (behavior.pending) continue
+            behavior.pending = true
+            behavior.timeout = window.setTimeout(() => {
+              if (!behavior.pending) return
+              behavior.worker.terminate()
+              behaviorWorkers.delete(id)
+              onScriptError(`${behavior.name}: behavior update timed out and was stopped`)
+            }, 250)
+            behavior.worker.postMessage({ axes, deltaTime: delta })
           }
 
-          if (remaining <= 0 && !runEnded) {
+          if (duration > 0) {
+            remaining -= delta
+            hudTimer += delta
+            if (hudTimer > 0.1) {
+              onTime(Math.max(0, remaining))
+              hudTimer = 0
+            }
+          }
+
+          if (duration > 0 && remaining <= 0 && !runEnded) {
             runEnded = true
             onEnd('Lost')
           }
@@ -363,7 +444,7 @@ export default function GameViewport({
         const position = playerBody?.translation()
         if (position && stateRef.current === 'Running') {
           playerMesh.position.set(position.x, position.y, position.z)
-          playerMesh.rotation.y = spin * 0.8
+          if (!playerObject?.behavior?.trim()) playerMesh.rotation.y = spin * 0.8
         } else if (position && stateRef.current === 'Title') {
           playerMesh.position.set(position.x, position.y, position.z)
         }
@@ -383,10 +464,9 @@ export default function GameViewport({
         }
         grid.visible = viewMode === 'Scene' && showGrid
         for (const item of crystals) {
-          if (item.mesh.visible) {
-            item.mesh.rotation.y += delta * 1.8
-            item.mesh.position.y += Math.sin(spin * 2 + item.mesh.position.x) * delta * 0.08
-          }
+          if (!item.mesh.visible || item.scripted) continue
+          item.mesh.rotation.y += delta * 1.8
+          item.mesh.position.y += Math.sin(spin * 2 + item.mesh.position.x) * delta * 0.08
         }
         renderer?.render(scene, camera)
       }
@@ -406,6 +486,10 @@ export default function GameViewport({
         window.removeEventListener('pointermove', pointerMove)
         window.removeEventListener('pointerup', pointerUp)
         window.clearTimeout(scriptStepTimeout)
+        for (const behavior of behaviorWorkers.values()) {
+          window.clearTimeout(behavior.timeout)
+          behavior.worker.terminate()
+        }
       }
     }
 

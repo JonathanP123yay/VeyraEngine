@@ -16,6 +16,20 @@
   positions, collectible colors, timer, and script speed.
 - Updated the README with the authoring workflow and current scripting/export limits.
 
+## Code-first game authoring
+
+- Made new projects start blank in a full HTML/CSS/JavaScript game workspace with an
+  isolated, no-network preview and a static export path that does not impose a genre,
+  timer, or collection objective.
+- Added optional per-object JavaScript behaviors that update transforms from input in
+  isolated Web Workers, while keeping existing player scripts and saved projects
+  compatible.
+- Kept scripted player and collectible transforms synchronized with physics, rejected
+  collection runs without a visible player, and made long Inspector content scrollable.
+- Improved the full-game editor with tab indentation and sandboxed WebGL, WebAssembly,
+  pointer-lock, fullscreen, and runtime error reporting.
+- Made scene timers and collection goals optional by allowing either setting to be zero.
+
 ## Local AI helper
 
 - Added an opt-in SmolLM2 360M WebGPU assistant using WebLLM. The runtime and model

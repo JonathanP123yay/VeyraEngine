@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import GameViewport from './components/GameViewport'
+import GameCodeWorkspace from './components/GameCodeWorkspace'
 import LocalAiAssistant from './components/LocalAiAssistant'
 import type { AiEdit } from './lib/ai-edits'
 import { downloadStandaloneGame } from './lib/export'
-import { createPlayerScriptWorker } from './lib/script-runtime'
+import { blankGameCode, createSandboxedGameDocument } from './lib/game-code'
+import { createObjectScriptWorker, createPlayerScriptWorker } from './lib/script-runtime'
 import { listLocalProjects, loadProject, saveProject } from './lib/storage'
 import type { EditorMode, RunState, SceneObject, VeyraProject } from './types'
 import {
@@ -16,14 +18,6 @@ import {
 
 const initialObjects: SceneObject[] = [
   { id: 'camera', name: 'Main Camera', kind: 'Camera', position: [0, 2, 16], visible: true },
-  { id: 'player', name: 'Signal Scout', kind: 'Sprite', position: [0, 0, 0], visible: true, color: '#19d3f0', role: 'player' },
-  { id: 'light', name: 'Sun Light', kind: 'Light', position: [-4, 8, 8], visible: true },
-  { id: 'controller', name: 'Player Controller', kind: 'Script', position: [0, 0, 0], visible: true },
-  { id: 'crystal-1', name: 'Crystal 1', kind: 'Sprite', position: [-5.8, 1.6, 0], visible: true, color: '#f7e04b', role: 'collectible' },
-  { id: 'crystal-2', name: 'Crystal 2', kind: 'Sprite', position: [-3.2, -1.8, 0], visible: true, color: '#f7e04b', role: 'collectible' },
-  { id: 'crystal-3', name: 'Crystal 3', kind: 'Sprite', position: [0.4, 2.4, 0], visible: true, color: '#f7e04b', role: 'collectible' },
-  { id: 'crystal-4', name: 'Crystal 4', kind: 'Sprite', position: [3.7, -1.2, 0], visible: true, color: '#f7e04b', role: 'collectible' },
-  { id: 'crystal-5', name: 'Crystal 5', kind: 'Sprite', position: [6.0, 1.8, 0], visible: true, color: '#f7e04b', role: 'collectible' },
 ]
 
 const starterScript = `class Player extends Script {
@@ -48,30 +42,33 @@ function normalizeSceneObjects(objects: SceneObject[]): SceneObject[] {
 
 export default function App() {
   const [objects, setObjects] = useState(initialObjects)
-  const [selectedId, setSelectedId] = useState('player')
+  const [selectedId, setSelectedId] = useState('camera')
   const [editorMode, setEditorMode] = useState<EditorMode>('edit')
   const [runState, setRunState] = useState<RunState>('Title')
   const [count, setCount] = useState(0)
-  const [time, setTime] = useState(45)
+  const [time, setTime] = useState(0)
   const [restartKey, setRestartKey] = useState(0)
   const [bottomTab, setBottomTab] = useState<'Project' | 'Console'>('Project')
   const [script, setScript] = useState(starterScript)
   const [compiledScript, setCompiledScript] = useState(starterScript)
   const [scriptStatus, setScriptStatus] = useState('Compiled')
+  const [behaviorStatus, setBehaviorStatus] = useState('')
+  const [gameCode, setGameCode] = useState<string | null>(blankGameCode)
+  const [previewDocument, setPreviewDocument] = useState<string | null>(null)
   const [consoleLines, setConsoleLines] = useState([
     'Veyra runtime initialized',
     'Renderer: WebGL2',
     'Physics: Rapier WASM',
   ])
-  const [projectName, setProjectName] = useState('Signal Scout')
-  const [projectId, setProjectId] = useState('signal-scout')
-  const [gameTitle, setGameTitle] = useState('Signal Scout')
-  const [goalCount, setGoalCount] = useState(5)
-  const [duration, setDuration] = useState(45)
+  const [projectName, setProjectName] = useState('Untitled Game')
+  const [projectId, setProjectId] = useState('untitled-game')
+  const [gameTitle, setGameTitle] = useState('Untitled Game')
+  const [goalCount, setGoalCount] = useState(0)
+  const [duration, setDuration] = useState(0)
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState<'File' | 'Edit' | 'View' | 'Tools' | null>(null)
-  const [viewMode, setViewMode] = useState<'Scene' | 'Game'>('Scene')
+  const [viewMode, setViewMode] = useState<'Scene' | 'Game' | 'Code'>('Code')
   const [activeTool, setActiveTool] = useState<'Move' | 'Rotate' | 'Scale'>('Move')
   const [showGrid, setShowGrid] = useState(true)
   const [localProjects, setLocalProjects] = useState<VeyraProject[]>([])
@@ -84,21 +81,11 @@ export default function App() {
   const spriteInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    Promise.all([loadProject('signal-scout'), listLocalProjects()]).then(([project, projects]) => {
-      setLocalProjects(projects)
-      if (project) {
-        setProjectId(project.id)
-        setProjectName(project.name)
-        setObjects(normalizeSceneObjects(project.objects ?? initialObjects))
-        setGameTitle(project.title ?? project.name)
-        setDuration(project.duration ?? 45)
-        setGoalCount(project.goalCount ?? 5)
-        if (project.script) {
-          setScript(project.script)
-          setCompiledScript(project.script)
-        }
-      }
-    })
+    listLocalProjects()
+      .then(setLocalProjects)
+      .catch((error: unknown) => {
+        setConsoleLines((lines) => [...lines, error instanceof Error ? `Project list failed: ${error.message}` : 'Project list failed'])
+      })
   }, [])
 
   useEffect(() => subscribeToFirebaseAuth((user) => {
@@ -124,6 +111,7 @@ export default function App() {
       title: gameTitle,
       duration,
       goalCount,
+      ...(gameCode !== null ? { gameCode } : {}),
     }
     try {
       await saveProject(project)
@@ -134,12 +122,19 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [addLine, firebaseUserId, objects, projectName, script, gameTitle, duration, goalCount, projectId])
+  }, [addLine, firebaseUserId, objects, projectName, script, gameTitle, duration, goalCount, projectId, gameCode])
 
   const startRun = () => {
     const collectibleCount = objects.filter((object) => object.kind === 'Sprite' && object.role === 'collectible' && object.visible).length
     if (collectibleCount < goalCount) {
       addLine(`Cannot start: goal is ${goalCount}, but scene has ${collectibleCount} visible collectibles`)
+      setBottomTab('Console')
+      return
+    }
+    const hasVisiblePlayer = objects.some((object) =>
+      object.kind === 'Sprite' && object.visible && object.role !== 'collectible')
+    if (goalCount > 0 && !hasVisiblePlayer) {
+      addLine('Cannot start: add a visible player sprite before setting a collection goal')
       setBottomTab('Console')
       return
     }
@@ -370,6 +365,7 @@ export default function App() {
       title: gameTitle,
       duration,
       goalCount,
+      ...(gameCode !== null ? { gameCode } : {}),
     }
     try {
       await downloadStandaloneGame(project)
@@ -406,19 +402,18 @@ export default function App() {
     setProjectId(newId)
     setProjectName('Untitled Game')
     setGameTitle('Untitled Game')
-    setObjects([
-      { id: 'camera', name: 'Main Camera', kind: 'Camera', position: [0, 2, 16], visible: true },
-      { id: 'player', name: 'Player', kind: 'Sprite', position: [0, 0, 0], visible: true, color: '#19d3f0', role: 'player' },
-      { id: 'controller', name: 'Player Controller', kind: 'Script', position: [0, 0, 0], visible: true },
-      { id: 'collectible-1', name: 'Collectible 1', kind: 'Sprite', position: [3, 1, 0], visible: true, color: '#f7e04b', role: 'collectible' },
-    ])
-    setSelectedId('player')
-    setDuration(45)
-    setGoalCount(1)
+    setObjects([{ id: 'camera', name: 'Main Camera', kind: 'Camera', position: [0, 2, 16], visible: true }])
+    setSelectedId('camera')
+    setDuration(0)
+    setGoalCount(0)
     setScript(starterScript)
     setCompiledScript(starterScript)
     setScriptStatus('Compiled')
+    setBehaviorStatus('')
+    setGameCode(blankGameCode)
+    setPreviewDocument(null)
     stopRun()
+    setViewMode('Code')
     addLine('Created a new blank project')
   }
 
@@ -438,9 +433,12 @@ export default function App() {
       setScriptStatus('Compiled')
       setDuration(project.duration ?? 45)
       setGoalCount(project.goalCount ?? 1)
+      setGameCode(project.gameCode ?? null)
+      setPreviewDocument(null)
       setSelectedId(project.objects[0]?.id ?? '')
       setMenuOpen(null)
       stopRun()
+      setViewMode(project.gameCode !== undefined ? 'Code' : 'Scene')
       addLine(`Opened ${project.name}`)
     } catch (error) {
       addLine(error instanceof Error ? `Open failed: ${error.message}` : 'Open failed')
@@ -462,7 +460,10 @@ export default function App() {
       setScriptStatus('Imported')
       setDuration(project.duration ?? 45)
       setGoalCount(project.goalCount ?? 1)
+      setGameCode(project.gameCode ?? null)
+      setPreviewDocument(null)
       setSelectedId(project.objects[0]?.id ?? '')
+      setViewMode(project.gameCode !== undefined ? 'Code' : 'Scene')
       setMenuOpen(null)
       addLine(`Imported ${project.name}`)
     } catch (error) {
@@ -473,6 +474,7 @@ export default function App() {
   const exportProjectFile = () => {
     const project: VeyraProject = {
       id: projectId, name: projectName, title: gameTitle, objects, script,
+      ...(gameCode !== null ? { gameCode } : {}),
       duration, goalCount, updatedAt: new Date().toISOString(),
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }))
@@ -524,6 +526,34 @@ export default function App() {
       addLine(`Script compile failed: ${message}`)
       setBottomTab('Console')
     }
+  }
+
+  const compileObjectBehavior = async () => {
+    if (!selected?.behavior?.trim()) {
+      setBehaviorStatus('Add a class that extends Script first')
+      return
+    }
+    try {
+      const worker = await createObjectScriptWorker(selected.behavior, {
+        position: selected.position,
+        rotation: selected.rotation ?? [0, 0, 0],
+        scale: selected.scale ?? [1, 1, 1],
+      })
+      worker.terminate()
+      setBehaviorStatus('Compiled successfully')
+      addLine(`${selected.name} behavior compiled in an isolated Web Worker`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Behavior compilation failed'
+      setBehaviorStatus(`Error: ${message}`)
+      addLine(`${selected.name} behavior compile failed: ${message}`)
+      setBottomTab('Console')
+    }
+  }
+
+  const runGameCode = () => {
+    const source = gameCode ?? blankGameCode
+    setGameCode(source)
+    setPreviewDocument(createSandboxedGameDocument(source))
   }
 
   useEffect(() => {
@@ -596,8 +626,15 @@ export default function App() {
           <button className="icon-button" title="Pause" onClick={togglePause} disabled={editorMode === 'edit'}>
             {editorMode === 'paused' ? '▶' : 'Ⅱ'}
           </button>
-          <button className="play-button" onClick={editorMode === 'edit' ? startRun : stopRun}>
-            {editorMode === 'edit' ? '▶  Play' : '■  Stop'}
+          <button
+            className="play-button"
+            onClick={viewMode === 'Code'
+              ? previewDocument ? () => setPreviewDocument(null) : runGameCode
+              : editorMode === 'edit' ? startRun : stopRun}
+          >
+            {viewMode === 'Code'
+              ? previewDocument ? '■  Stop Code' : '▶  Run Code'
+              : editorMode === 'edit' ? '▶  Play' : '■  Stop'}
           </button>
           <button className="icon-button" title="Save" onClick={save}>{saving ? '…' : '◎'}</button>
           {isFirebaseConfigured() ? (
@@ -648,20 +685,29 @@ export default function App() {
         <section className="center-column">
           <div className="viewport-toolbar">
             <div className="mode-tabs">
-              {(['Scene', 'Game'] as const).map((mode) => (
-                <button key={mode} className={viewMode === mode ? 'active' : ''} onClick={() => setViewMode(mode)}>{mode}</button>
-              ))}
-            </div>
-            <div className="viewport-tools">
-              {(['Move', 'Rotate', 'Scale'] as const).map((tool) => (
-                <button key={tool} title={`${tool} tool`} className={activeTool === tool ? 'active' : ''} onClick={() => setActiveTool(tool)}>
-                  {tool === 'Move' ? '✥' : tool === 'Rotate' ? '⟳' : '□'}
+              {(['Scene', 'Game', 'Code'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  className={viewMode === mode ? 'active' : ''}
+                  disabled={mode === 'Code' && editorMode !== 'edit'}
+                  onClick={() => setViewMode(mode)}
+                >
+                  {mode}
                 </button>
               ))}
             </div>
+            {viewMode !== 'Code' && (
+              <div className="viewport-tools">
+                {(['Move', 'Rotate', 'Scale'] as const).map((tool) => (
+                  <button key={tool} title={`${tool} tool`} className={activeTool === tool ? 'active' : ''} onClick={() => setActiveTool(tool)}>
+                    {tool === 'Move' ? '✥' : tool === 'Rotate' ? '⟳' : '□'}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="viewport">
-            <GameViewport
+            {viewMode !== 'Code' && <GameViewport
               runState={runState}
               onCollect={collect}
               onTime={updateTime}
@@ -673,30 +719,53 @@ export default function App() {
               goalCount={goalCount}
               script={compiledScript}
               selectedId={selectedId}
-              viewMode={viewMode}
+              viewMode={viewMode === 'Scene' ? 'Scene' : 'Game'}
               activeTool={activeTool}
               onSelect={selectObject}
               onTransform={updateObject}
               showGrid={showGrid}
             />
+            }
+            {viewMode === 'Code' && (
+              <GameCodeWorkspace
+                source={gameCode ?? blankGameCode}
+                previewDocument={previewDocument}
+                onChange={setGameCode}
+                onRun={runGameCode}
+                onStop={() => setPreviewDocument(null)}
+                onError={reportScriptError}
+              />
+            )}
 
             {runState === 'Title' && viewMode === 'Game' && (
               <div className="game-screen title-screen">
                 <div className="screen-kicker">Veyra Play Mode</div>
                 <h1>{gameTitle}</h1>
-                <p>Collect {goalCount} objects before time runs out.</p>
+                <p>
+                  {goalCount > 0
+                    ? `Collect ${goalCount} objects${duration > 0 ? ' before time runs out.' : '.'}`
+                    : duration > 0
+                      ? `Play for up to ${duration} seconds.`
+                      : 'Your code and object behaviors define the game.'}
+                </p>
                 <button onClick={startRun}>Start run</button>
               </div>
             )}
-            {(runState === 'Won' || runState === 'Lost') && (
+            {viewMode !== 'Code' && (runState === 'Won' || runState === 'Lost') && (
               <div className="game-screen end-screen">
-                <div className="screen-kicker">{runState === 'Won' ? 'Mission complete' : 'Mission failed'}</div>
-                <h1>{runState === 'Won' ? 'Signal Restored' : 'Signal Lost'}</h1>
-                <p>{count} / {goalCount} objects · {Math.max(0, time).toFixed(1)} seconds remaining</p>
+                <div className="screen-kicker">{runState === 'Won' ? 'Objective complete' : 'Run ended'}</div>
+                <h1>{runState === 'Won' ? 'You Win' : 'Time Expired'}</h1>
+                {(goalCount > 0 || duration > 0) && (
+                  <p>
+                    {goalCount > 0 ? `${count} / ${goalCount} objects` : ''}
+                    {goalCount > 0 && duration > 0 ? ' · ' : ''}
+                    {duration > 0 ? `${Math.max(0, time).toFixed(1)} seconds remaining` : ''}
+                  </p>
+                )}
                 <button onClick={startRun}>Restart</button>
               </div>
             )}
-            {runState === 'Paused' && (
+            {viewMode !== 'Code' && runState === 'Paused' && (
               <div className="game-screen pause-screen">
                 <h1>Paused</h1>
                 <button onClick={resume}>Resume</button>
@@ -704,10 +773,10 @@ export default function App() {
                 <button className="secondary" onClick={stopRun}>Quit to editor</button>
               </div>
             )}
-            {runState === 'Running' && (
+            {viewMode !== 'Code' && runState === 'Running' && (
               <div className="game-hud">
-                <div><span>Objects</span><strong>{count} / {goalCount}</strong></div>
-                <div><span>Time</span><strong>{Math.max(0, time).toFixed(1)}</strong></div>
+                {goalCount > 0 && <div><span>Objects</span><strong>{count} / {goalCount}</strong></div>}
+                {duration > 0 && <div><span>Time</span><strong>{Math.max(0, time).toFixed(1)}</strong></div>}
               </div>
             )}
           </div>
@@ -765,7 +834,7 @@ export default function App() {
                     <span>FX</span><b>{asset.name}</b>
                   </a>
                 ))}
-                <label className="asset-card"><span>TS</span><b>Player.ts</b></label>
+                <label className="asset-card"><span>JS</span><b>Game.html</b></label>
               </div>
             ) : (
               <div className="console-lines">
@@ -781,8 +850,8 @@ export default function App() {
             <h3>Game Settings <span>⌃</span></h3>
             <label>Project <input value={projectName} onChange={(event) => setProjectName(event.target.value)} /></label>
             <label>Title <input value={gameTitle} onChange={(event) => setGameTitle(event.target.value)} /></label>
-            <label>Duration <input type="number" min="5" max="600" value={duration} onChange={(event) => setDuration(Math.max(5, Number(event.target.value) || 5))} /></label>
-            <label>Goal <input type="number" min="1" max="100" value={goalCount} onChange={(event) => setGoalCount(Math.max(1, Number(event.target.value) || 1))} /></label>
+            <label>Timer (0 = none) <input type="number" min="0" max="600" value={duration} onChange={(event) => setDuration(Math.max(0, Number(event.target.value) || 0))} /></label>
+            <label>Goal (0 = none) <input type="number" min="0" max="100" value={goalCount} onChange={(event) => setGoalCount(Math.max(0, Number(event.target.value) || 0))} /></label>
           </section>
           {selected && (
             <>
@@ -820,7 +889,7 @@ export default function App() {
                 })}
               </section>
               <section className="inspector-section">
-                <h3>{selected.kind === 'Script' ? 'Script Component' : 'Renderer'} <span>⌃</span></h3>
+                <h3>{selected.kind === 'Script' ? 'Player Controller' : 'Renderer'} <span>⌃</span></h3>
                 {selected.kind === 'Script' ? (
                   <div>
                     <textarea
@@ -842,6 +911,30 @@ export default function App() {
                   </>
                 )}
               </section>
+              {selected.kind !== 'Script' && (
+                <section className="inspector-section">
+                  <h3>Object Behavior <span>⌃</span></h3>
+                  <p className="behavior-help">Use update(deltaTime) to change this object's position, rotation, or scale. Input.axis("Horizontal") and Input.axis("Vertical") read WASD or arrow keys.</p>
+                  <textarea
+                    className="script-editor"
+                    aria-label={`${selected.name} behavior code`}
+                    value={selected.behavior ?? ''}
+                    placeholder={`class Spin extends Script {
+  update(deltaTime) {
+    this.rotation.z += deltaTime;
+  }
+}`}
+                    onChange={(event) => {
+                      const behavior = event.target.value
+                      setObjects((current) => current.map((object) => object.id === selected.id ? { ...object, behavior } : object))
+                      setBehaviorStatus('Modified · compile to apply')
+                    }}
+                    spellCheck={false}
+                  />
+                  <button className="compile-button" onClick={() => void compileObjectBehavior()}>Compile Behavior</button>
+                  {behaviorStatus && <div className={`script-status ${behaviorStatus.startsWith('Error') ? 'error' : ''}`}>{behaviorStatus}</div>}
+                </section>
+              )}
             </>
           )}
         </aside>
@@ -864,8 +957,8 @@ export default function App() {
       )}
 
       <footer className="statusbar">
-            <div><span className="status-dot" /> WebGL2 ready · Rapier WASM ready · {cloudStatus}</div>
-        <div>{projectName} · 2D project · <button onClick={exportGame}>Export HTML5</button></div>
+        <div><span className="status-dot" /> WebGL2 ready · Rapier WASM ready · {cloudStatus}</div>
+        <div>{projectName} · {viewMode === 'Code' ? 'Code game' : 'Scene project'} · <button onClick={exportGame}>Export HTML5</button></div>
       </footer>
     </div>
   )

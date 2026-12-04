@@ -12,8 +12,9 @@ npm run dev
 
 Open the URL shown by Vite. The editor includes:
 
+- A code-first workspace for complete, self-authored HTML/CSS/JavaScript games
 - A scene hierarchy and object selection
-- An inspector with editable object names and a script component
+- Per-object JavaScript behaviors, plus the legacy player controller script
 - A WebGL viewport rendered with Three.js
 - WASM physics from Rapier
 - Play, pause, resume, restart, win, and lose states
@@ -50,27 +51,41 @@ firebase deploy --only hosting
 The Firebase configuration remains optional; static builds work locally without
 Firebase credentials.
 
-## Create and play a game
+## Code a game
 
-Choose **File > New project**, then use **GameObject** to add a player, collectibles,
-sprites, lights, cameras, and empty objects. Select an object to edit its name,
-transform, color, and visibility in the Inspector. Drag objects in Scene view with
-the Move, Rotate, or Scale tool; the numeric transform fields are also editable.
-Set the game title, timer, and collection goal in Game Settings. The visible
-collectible count must meet the goal before Play mode can start.
+Choose **File > New project** to start with a blank game and open the **Code** tab.
+Write a complete HTML document with your own JavaScript, CSS, controls, rules, and
+win/lose conditions, then choose **Run preview**. Veyra does not impose a genre,
+player, timer, or collection goal. The preview runs in a sandboxed iframe; network
+requests and external scripts are blocked, so keep preview assets inline or use data
+URLs. Canvas, WebGL, and WebAssembly APIs are available to the game code.
 
-Use **WASD** or the arrow keys to move the player. Collect the required objects
-before the timer expires. The default project is Signal Scout, but new projects
-can be authored, saved locally, reopened, and exported independently.
+The **Scene** and **Game** tabs remain available for optional visual editing with
+Three.js and Rapier WASM. Add sprites, lights, cameras, and other objects from
+**GameObject**; edit their names, transforms, colors, and visibility in the
+Inspector. A timer or collection goal can be enabled there if you want one; set
+either value to `0` to disable it. Projects and their code can be saved locally,
+reopened, and exported independently.
 
-### Player scripts
+### Object behaviors
 
-Select the **Player Controller** object to edit its script. Scripts use JavaScript
-class syntax and run in a Web Worker; **Compile Script** validates and applies
-the changes. The supported API is `Input.axis("Horizontal")`,
-`Input.axis("Vertical")`, and `this.move(horizontal, vertical, deltaTime)`.
-Define `update(deltaTime)` and set a numeric `speed` property. TypeScript-only
-syntax, modules, and a general-purpose engine API are not supported yet.
+Select any scene object and add a behavior in **Object Behaviour**. Behaviors run
+in isolated Web Workers and receive `update(deltaTime)` each frame. Change
+`this.position`, `this.rotation`, or `this.scale` using their `x`, `y`, and `z`
+properties. `Input.axis("Horizontal")` and `Input.axis("Vertical")` read WASD or
+arrow keys. For example:
+
+```js
+class Spinner extends Script {
+  update(deltaTime) {
+    this.rotation.z += deltaTime;
+  }
+}
+```
+
+The separate **Player Controller** script remains supported for movement scripts
+that extend `Script` and call `this.move(horizontal, vertical, deltaTime)`.
+Both script types are plain JavaScript, not TypeScript or ES modules.
 
 ### Local AI helper
 
@@ -93,10 +108,11 @@ cloud coding assistants and may need a more specific prompt.
 ## Export
 
 Choose **Export HTML5** in the status bar to download a ZIP containing the
-standalone game. Host its files on GitHub Pages, Netlify, Cloudflare Pages, or
-any static web host. The exported runtime supports the authored title, timer,
-player, sprite decorations, collectible positions/colors, and player movement
-speed. It does not execute editor scripts or include full scene physics.
+standalone game. Code-first projects export the authored HTML document directly;
+scene-based projects export the built-in HTML5 runtime. Host the ZIP contents on
+GitHub Pages, Netlify, Cloudflare Pages, or any static web host.
+Object behaviors are currently previewed in the editor and are not included in the
+scene-based standalone runtime; use the full-game Code tab to export custom game logic.
 
 ## Firebase
 
