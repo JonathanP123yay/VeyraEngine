@@ -14,6 +14,21 @@ export type SceneObject = {
 
 export type ProjectDimension = '2D' | '3D'
 
+export type GameSourceLanguage = 'JavaScript/HTML' | 'Python' | 'C' | 'C#' | 'C++' | 'Blocks'
+export type GameBlockKind = 'clear' | 'rectangle' | 'circle' | 'text' | 'keyRectangle'
+export type GameBlock = {
+  id: string
+  kind: GameBlockKind
+  x: number
+  y: number
+  width: number
+  height: number
+  radius: number
+  color: string
+  text: string
+  key: string
+}
+
 export function isRenderableObject(object: Pick<SceneObject, 'kind'>): boolean {
   return object.kind === 'Sprite' || object.kind === 'Cube' || object.kind === 'Sphere' || object.kind === 'Cylinder'
 }
@@ -33,4 +48,7 @@ export type VeyraProject = {
   goalCount?: number
   gameCode?: string
   dimension?: ProjectDimension
+  sourceLanguage?: GameSourceLanguage
+  languageSources?: Partial<Record<Exclude<GameSourceLanguage, 'Blocks'>, string>>
+  blocks?: GameBlock[]
 }

@@ -6,10 +6,11 @@ import ProjectHub from './components/ProjectHub'
 import PublishedGame from './components/PublishedGame'
 import type { AiEdit } from './lib/ai-edits'
 import { downloadStandaloneGame } from './lib/export'
-import { blankGameCode, createSandboxedGameDocument } from './lib/game-code'
+import { blankGameCode, createGameScriptDocument, createSandboxedGameDocument } from './lib/game-code'
+import { compileGameSource, starterSource } from './lib/language-compiler'
 import { createObjectScriptWorker, createPlayerScriptWorker } from './lib/script-runtime'
 import { listLocalProjects, loadProject, saveProject } from './lib/storage'
-import type { EditorMode, ProjectDimension, RunState, SceneObject, VeyraProject } from './types'
+import type { EditorMode, GameBlock, GameSourceLanguage, ProjectDimension, RunState, SceneObject, VeyraProject } from './types'
 import { isRenderableObject } from './types'
 import {
   isFirebaseConfigured,
@@ -45,6 +46,28 @@ function normalizeSceneObjects(objects: SceneObject[]): SceneObject[] {
   })
 }
 
+function isGameSourceLanguage(value: unknown): value is GameSourceLanguage {
+  return value === 'JavaScript/HTML' || value === 'Python' || value === 'C' ||
+    value === 'C#' || value === 'C++' || value === 'Blocks'
+}
+
+function isGameBlock(value: unknown): value is GameBlock {
+  if (typeof value !== 'object' || value === null) return false
+  const block = value as Record<string, unknown>
+  return typeof block.id === 'string' &&
+    ['clear', 'rectangle', 'circle', 'text', 'keyRectangle'].includes(String(block.kind)) &&
+    ['x', 'y', 'width', 'height', 'radius'].every((key) =>
+      typeof block[key] === 'number' && Number.isFinite(block[key])) &&
+    typeof block.color === 'string' && typeof block.text === 'string' && typeof block.key === 'string'
+}
+
+function isLanguageSources(value: unknown): value is NonNullable<VeyraProject['languageSources']> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const sources = value as Record<string, unknown>
+  return Object.entries(sources).every(([language, source]) =>
+    ['Python', 'C', 'C#', 'C++'].includes(language) && typeof source === 'string')
+}
+
 export default function App() {
   const [publishedGameId] = useState(() => new URLSearchParams(window.location.search).get('play'))
   const [appScreen, setAppScreen] = useState<'hub' | 'editor' | 'published'>(() => publishedGameId ? 'published' : 'hub')
@@ -61,6 +84,12 @@ export default function App() {
   const [scriptStatus, setScriptStatus] = useState('Compiled')
   const [behaviorStatus, setBehaviorStatus] = useState('')
   const [gameCode, setGameCode] = useState<string | null>(blankGameCode)
+  const [htmlSource, setHtmlSource] = useState(blankGameCode)
+  const [sourceLanguage, setSourceLanguage] = useState<GameSourceLanguage>('JavaScript/HTML')
+  const [languageSources, setLanguageSources] = useState<NonNullable<VeyraProject['languageSources']>>({})
+  const [blocks, setBlocks] = useState<GameBlock[]>([])
+  const [typescriptOutput, setTypescriptOutput] = useState('')
+  const [compilerError, setCompilerError] = useState('')
   const [previewDocument, setPreviewDocument] = useState<string | null>(null)
   const [consoleLines, setConsoleLines] = useState([
     'Veyra runtime initialized',
@@ -140,27 +169,82 @@ export default function App() {
   }, [firebaseUserId, appScreen])
 
   const selected = objects.find((object) => object.id === selectedId) ?? objects[0]
+  const activeSource = sourceLanguage === 'JavaScript/HTML'
+    ? htmlSource
+    : sourceLanguage === 'Blocks'
+      ? ''
+      : languageSources[sourceLanguage] ?? starterSource(sourceLanguage)
 
   const addLine = useCallback((line: string) => {
     setConsoleLines((lines) => [...lines.slice(-49), `${new Date().toLocaleTimeString()}  ${line}`])
   }, [])
 
+  const changeSourceLanguage = (language: GameSourceLanguage) => {
+    setSourceLanguage(language)
+    if (language === 'JavaScript/HTML' && gameCode === null) {
+      setHtmlSource(blankGameCode)
+      setGameCode(blankGameCode)
+    }
+    setPreviewDocument(null)
+    setCompilerError('')
+    setTypescriptOutput('')
+  }
+
+  const changeLanguageSource = (source: string) => {
+    if (sourceLanguage === 'JavaScript/HTML') {
+      setHtmlSource(source)
+      setGameCode(source)
+    } else if (sourceLanguage !== 'Blocks') {
+      setLanguageSources((current) => ({ ...current, [sourceLanguage]: source }))
+    }
+    setPreviewDocument(null)
+    setCompilerError('')
+    setTypescriptOutput('')
+  }
+
+  const changeBlocks = (nextBlocks: GameBlock[]) => {
+    setBlocks(nextBlocks)
+    setPreviewDocument(null)
+    setCompilerError('')
+  }
+
+  const buildCurrentGameSnapshot = useCallback(async (): Promise<string | null> => {
+    if (sourceLanguage === 'JavaScript/HTML') return gameCode === null ? null : htmlSource
+    try {
+      const result = sourceLanguage === 'Blocks'
+        ? await compileGameSource(sourceLanguage, '', blocks)
+        : await compileGameSource(sourceLanguage, languageSources[sourceLanguage] ?? starterSource(sourceLanguage), blocks)
+      setTypescriptOutput(result.typescript)
+      setCompilerError('')
+      return createGameScriptDocument(result.javascript)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Game source compilation failed'
+      setCompilerError(message)
+      throw error
+    }
+  }, [blocks, gameCode, htmlSource, languageSources, sourceLanguage])
+
   const save = useCallback(async () => {
     setSaving(true)
-    const project: VeyraProject = {
-      id: projectId,
-      name: projectName,
-      objects,
-      script,
-      updatedAt: new Date().toISOString(),
-      ownerId: firebaseUserId ?? undefined,
-      title: gameTitle,
-      duration,
-      goalCount,
-      dimension: projectDimension,
-      ...(gameCode !== null ? { gameCode } : {}),
-    }
     try {
+      const snapshot = await buildCurrentGameSnapshot()
+      if (snapshot !== null) setGameCode(snapshot)
+      const project: VeyraProject = {
+        id: projectId,
+        name: projectName,
+        objects,
+        script,
+        updatedAt: new Date().toISOString(),
+        ownerId: firebaseUserId ?? undefined,
+        title: gameTitle,
+        duration,
+        goalCount,
+        dimension: projectDimension,
+        sourceLanguage,
+        languageSources,
+        blocks,
+        ...(snapshot !== null ? { gameCode: snapshot } : {}),
+      }
       await saveProject(project)
       setLocalProjects(await listLocalProjects())
       addLine(firebaseUserId ? 'Project saved locally and to Firebase' : 'Project saved to IndexedDB')
@@ -169,7 +253,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [addLine, firebaseUserId, objects, projectName, script, gameTitle, duration, goalCount, projectId, gameCode, projectDimension])
+  }, [addLine, blocks, buildCurrentGameSnapshot, firebaseUserId, languageSources, objects, projectName, script, gameTitle, duration, goalCount, projectId, projectDimension, sourceLanguage])
 
   const startRun = () => {
     const collectibleCount = objects.filter((object) => isRenderableObject(object) && object.role === 'collectible' && object.visible).length
@@ -407,6 +491,13 @@ export default function App() {
   }
 
   const exportGame = async () => {
+    let snapshot: string | null
+    try {
+      snapshot = await buildCurrentGameSnapshot()
+    } catch (error) {
+      addLine(error instanceof Error ? `Game export failed: ${error.message}` : 'Game export failed')
+      return
+    }
     const project: VeyraProject = {
       id: projectId,
       name: projectName,
@@ -418,7 +509,10 @@ export default function App() {
       duration,
       goalCount,
       dimension: projectDimension,
-      ...(gameCode !== null ? { gameCode } : {}),
+      sourceLanguage,
+      languageSources,
+      blocks,
+      ...(snapshot !== null ? { gameCode: snapshot } : {}),
     }
     try {
       await downloadStandaloneGame(project)
@@ -482,6 +576,12 @@ export default function App() {
     setScriptStatus('Compiled')
     setBehaviorStatus('')
     setGameCode(dimension === '3D' ? null : blankGameCode)
+    setHtmlSource(blankGameCode)
+    setSourceLanguage('JavaScript/HTML')
+    setLanguageSources({})
+    setBlocks([])
+    setTypescriptOutput('')
+    setCompilerError('')
     setPreviewDocument(null)
     stopRun()
     setViewMode(dimension === '3D' ? 'Scene' : 'Code')
@@ -507,11 +607,18 @@ export default function App() {
       setDuration(project.duration ?? 45)
       setGoalCount(project.goalCount ?? 1)
       setGameCode(project.gameCode ?? null)
+      const loadedLanguage = isGameSourceLanguage(project.sourceLanguage) ? project.sourceLanguage : 'JavaScript/HTML'
+      setSourceLanguage(loadedLanguage)
+      setHtmlSource(loadedLanguage === 'JavaScript/HTML' ? project.gameCode ?? blankGameCode : blankGameCode)
+      setLanguageSources(project.languageSources ?? {})
+      setBlocks(project.blocks ?? [])
+      setTypescriptOutput('')
+      setCompilerError('')
       setPreviewDocument(null)
       setSelectedId(project.objects[0]?.id ?? '')
       setMenuOpen(null)
       stopRun()
-      setViewMode(project.gameCode !== undefined ? 'Code' : 'Scene')
+      setViewMode(project.gameCode !== undefined || loadedLanguage !== 'JavaScript/HTML' ? 'Code' : 'Scene')
       setHubError('')
       setAppScreen('editor')
       addLine(`Opened ${project.name}`)
@@ -528,6 +635,15 @@ export default function App() {
       if (!project.id || !Array.isArray(project.objects) || typeof project.name !== 'string') {
         throw new Error('File is not a valid Veyra project')
       }
+      if (project.sourceLanguage !== undefined && !isGameSourceLanguage(project.sourceLanguage)) {
+        throw new Error('Project has an unsupported source language')
+      }
+      if (project.languageSources !== undefined && !isLanguageSources(project.languageSources)) {
+        throw new Error('Project has invalid language source data')
+      }
+      if (project.blocks !== undefined && (!Array.isArray(project.blocks) || !project.blocks.every(isGameBlock))) {
+        throw new Error('Project has invalid block data')
+      }
       setProjectId(project.id)
       setProjectName(project.name)
       setProjectDimension(project.dimension ?? '2D')
@@ -539,9 +655,16 @@ export default function App() {
       setDuration(project.duration ?? 45)
       setGoalCount(project.goalCount ?? 1)
       setGameCode(project.gameCode ?? null)
+      const loadedLanguage = isGameSourceLanguage(project.sourceLanguage) ? project.sourceLanguage : 'JavaScript/HTML'
+      setSourceLanguage(loadedLanguage)
+      setHtmlSource(loadedLanguage === 'JavaScript/HTML' ? project.gameCode ?? blankGameCode : blankGameCode)
+      setLanguageSources(project.languageSources ?? {})
+      setBlocks(project.blocks ?? [])
+      setTypescriptOutput('')
+      setCompilerError('')
       setPreviewDocument(null)
       setSelectedId(project.objects[0]?.id ?? '')
-      setViewMode(project.gameCode !== undefined ? 'Code' : 'Scene')
+      setViewMode(project.gameCode !== undefined || loadedLanguage !== 'JavaScript/HTML' ? 'Code' : 'Scene')
       setAppScreen('editor')
       setMenuOpen(null)
       addLine(`Imported ${project.name}`)
@@ -550,10 +673,18 @@ export default function App() {
     }
   }
 
-  const exportProjectFile = () => {
+  const exportProjectFile = async () => {
+    let snapshot: string | null
+    try {
+      snapshot = await buildCurrentGameSnapshot()
+    } catch (error) {
+      addLine(error instanceof Error ? `Project export failed: ${error.message}` : 'Project export failed')
+      return
+    }
     const project: VeyraProject = {
       id: projectId, name: projectName, title: gameTitle, objects, script,
-      ...(gameCode !== null ? { gameCode } : {}),
+      ...(snapshot !== null ? { gameCode: snapshot } : {}),
+      sourceLanguage, languageSources, blocks,
       duration, goalCount, dimension: projectDimension, updatedAt: new Date().toISOString(),
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }))
@@ -629,10 +760,17 @@ export default function App() {
     }
   }
 
-  const runGameCode = () => {
-    const source = gameCode ?? blankGameCode
-    setGameCode(source)
-    setPreviewDocument(createSandboxedGameDocument(source))
+  const runGameCode = async () => {
+    try {
+      const source = await buildCurrentGameSnapshot() ?? htmlSource
+      setGameCode(source)
+      setPreviewDocument(createSandboxedGameDocument(source))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Game source compilation failed'
+      setCompilerError(message)
+      addLine(`Game source compilation failed: ${message}`)
+      setBottomTab('Console')
+    }
   }
 
   const publishCurrentProject = async () => {
@@ -640,22 +778,27 @@ export default function App() {
       setPublishMessage('Sign in to Firebase before publishing.')
       return
     }
-    const project: VeyraProject = {
-      id: projectId,
-      name: projectName,
-      objects,
-      script,
-      updatedAt: new Date().toISOString(),
-      ownerId: firebaseUserId,
-      title: gameTitle,
-      duration,
-      goalCount,
-      dimension: projectDimension,
-      ...(gameCode !== null ? { gameCode } : {}),
-    }
     setSaving(true)
     setPublishMessage('')
     try {
+      const snapshot = await buildCurrentGameSnapshot()
+      if (snapshot !== null) setGameCode(snapshot)
+      const project: VeyraProject = {
+        id: projectId,
+        name: projectName,
+        objects,
+        script,
+        updatedAt: new Date().toISOString(),
+        ownerId: firebaseUserId,
+        title: gameTitle,
+        duration,
+        goalCount,
+        dimension: projectDimension,
+        sourceLanguage,
+        languageSources,
+        blocks,
+        ...(snapshot !== null ? { gameCode: snapshot } : {}),
+      }
       await saveProject(project)
       setLocalProjects(await listLocalProjects())
       const link = await publishFirebaseProject(project)
@@ -912,9 +1055,15 @@ export default function App() {
             }
             {viewMode === 'Code' && (
               <GameCodeWorkspace
-                source={gameCode ?? blankGameCode}
+                language={sourceLanguage}
+                source={activeSource}
+                typescriptOutput={typescriptOutput}
+                compilerError={compilerError}
+                blocks={blocks}
                 previewDocument={previewDocument}
-                onChange={setGameCode}
+                onChange={changeLanguageSource}
+                onLanguageChange={changeSourceLanguage}
+                onBlocksChange={changeBlocks}
                 onRun={runGameCode}
                 onStop={() => setPreviewDocument(null)}
                 onError={reportScriptError}

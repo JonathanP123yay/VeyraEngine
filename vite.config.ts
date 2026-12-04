@@ -23,8 +23,16 @@ export default defineConfig({
       workbox: {
         navigateFallback: '/index.html',
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        globIgnores: ['**/local-ai-worker-*.js', '**/lib-*.js'],
+        globIgnores: ['**/local-ai-worker-*.js', '**/lib-*.js', '**/typescript-*.js'],
         runtimeCaching: [
+          {
+            urlPattern: /\/assets\/typescript-.*\.js$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'veyra-typescript-compiler',
+              expiration: { maxEntries: 1, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
           {
             urlPattern: /\/assets\/(?:local-ai-worker|lib)-.*\.js$/,
             handler: 'CacheFirst',

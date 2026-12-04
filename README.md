@@ -63,6 +63,20 @@ player, timer, or collection goal. The preview runs in a sandboxed iframe; netwo
 requests and external scripts are blocked, so keep preview assets inline or use data
 URLs. Canvas, WebGL, and WebAssembly APIs are available to the game code.
 
+For a constrained, code-first canvas workflow, choose **Python**, **C**, **C#**,
+**C++**, or **Block coding** from the language selector. These are small in-browser
+translators, not full language compilers: implement `setup`, `update`, or `draw`
+using the provided `game` API (`clear`, `rect`, `circle`, `text`, `keyDown`, and
+`log`) and the supported `Math` functions. Python supports function definitions,
+assignments, `if`/`elif`/`else`, and `while`; C-family input supports `void`
+entry functions, basic typed variables, calls, `if`/`else`, and `while`/`for`
+blocks. Imports, pointers, arbitrary APIs, arrays, and external dependencies are
+not supported. The editor displays generated TypeScript and runs its JavaScript
+output in a sandboxed canvas preview. Block coding generates an `update` loop from
+screen-clear, shape, text, and key-conditional blocks. Source buffers and blocks
+are saved with the project; saves, exports, and Firebase publishing include a
+playable HTML snapshot.
+
 The **Scene** and **Game** tabs remain available for optional visual editing with
 Three.js and Rapier WASM. Add sprites, lights, cameras, and other objects from
 **GameObject**; edit their names, transforms, colors, and visibility in the
