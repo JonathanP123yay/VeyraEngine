@@ -157,6 +157,50 @@ button { color: inherit; cursor: pointer; }
   font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
   tab-size: 2;
 }
+.script-file-workspace { display: grid; grid-template-columns: 170px minmax(0, 1fr); min-width: 0; min-height: 0; }
+.script-file-explorer {
+  min-width: 0; min-height: 0; display: grid; grid-template-rows: 34px minmax(0, 1fr) 32px;
+  background: #10141c; border-right: 1px solid #252a35;
+}
+.script-file-explorer-heading, .script-file-explorer-footer {
+  display: flex; align-items: center; justify-content: space-between; padding: 0 8px;
+  border-bottom: 1px solid #252a35; color: #8290a2; font-size: 9px;
+}
+.script-file-explorer-heading button {
+  width: 22px; height: 22px; border: 1px solid #303746; border-radius: 4px;
+  background: #202631; color: #c8d6e8;
+}
+.script-file-list { min-height: 0; overflow: auto; padding: 5px 3px; }
+.script-file-row { display: flex; align-items: center; min-width: 0; border-radius: 4px; }
+.script-file-row.active { background: #1c2b3d; }
+.script-file-select {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
+  border: 0; background: transparent; color: #aab6c6; padding: 7px 5px; text-align: left;
+}
+.script-file-icon { flex: 0 0 24px; color: #6889a9; font-size: 8px; font-weight: 700; }
+.script-file-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.script-file-entry { color: #42d6ac; font-size: 8px; }
+.script-file-entry-button {
+  width: 24px; border: 0; background: transparent; color: #708197; font-size: 13px;
+}
+.script-file-entry-button:hover { color: #42d6ac; }
+.script-file-explorer-footer { border-top: 1px solid #252a35; border-bottom: 0; }
+.script-file-explorer-footer span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.script-file-explorer-footer .script-file-error { color: #ff9a9a; }
+.script-file-explorer-footer button {
+  border: 0; background: transparent; color: #9aa8b9; font-size: 9px;
+}
+.script-file-explorer-footer button:disabled { opacity: .4; cursor: default; }
+.script-file-editor { min-width: 0; min-height: 0; display: grid; grid-template-rows: 34px minmax(0, 1fr); }
+.script-file-name {
+  min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 9px;
+  border-bottom: 1px solid #252a35; color: #738196; font-size: 9px;
+}
+.script-file-name input {
+  min-width: 0; flex: 1; border: 0; outline: 0; background: transparent;
+  color: #c8d6e8; font: 10px ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.entry-label { color: #42d6ac; font-size: 8px; font-weight: 700; }
 .generated-typescript { color: #9fd7c2; }
 .compiler-error {
   min-width: 0; min-height: 0; margin: 0; overflow: auto; padding: 14px;

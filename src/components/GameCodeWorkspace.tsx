@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { GameBlock, GameBlockKind, GameSourceLanguage } from '../types'
+import type { GameBlock, GameBlockKind, GameScriptFile, GameSourceLanguage } from '../types'
 
 type Props = {
   language: GameSourceLanguage
@@ -7,10 +7,19 @@ type Props = {
   typescriptOutput: string
   compilerError: string
   blocks: GameBlock[]
+  scriptFiles: GameScriptFile[]
+  activeScriptFileId: string | null
+  entryScriptFileId: string | null
+  scriptFileError: string
   previewDocument: string | null
   onChange: (source: string) => void
   onLanguageChange: (language: GameSourceLanguage) => void
   onBlocksChange: (blocks: GameBlock[]) => void
+  onScriptFileSelect: (id: string) => void
+  onScriptFileCreate: () => void
+  onScriptFileDelete: (id: string) => void
+  onScriptFileRename: (id: string, path: string) => void
+  onScriptFileEntry: (id: string) => void
   onRun: () => void
   onStop: () => void
   onError: (message: string) => void
@@ -28,10 +37,19 @@ export default function GameCodeWorkspace({
   typescriptOutput,
   compilerError,
   blocks,
+  scriptFiles,
+  activeScriptFileId,
+  entryScriptFileId,
+  scriptFileError,
   previewDocument,
   onChange,
   onLanguageChange,
   onBlocksChange,
+  onScriptFileSelect,
+  onScriptFileCreate,
+  onScriptFileDelete,
+  onScriptFileRename,
+  onScriptFileEntry,
   onRun,
   onStop,
   onError,
@@ -50,6 +68,9 @@ export default function GameCodeWorkspace({
   }, [onError])
 
   const isHtmlProject = language === 'JavaScript/HTML'
+  const isScriptFileProject = language !== 'JavaScript/HTML' && language !== 'Blocks'
+  const isEntryModuleLanguage = language === 'JavaScript' || language === 'Python'
+  const activeScriptFile = scriptFiles.find((file) => file.id === activeScriptFileId)
   const addBlock = (kind: GameBlockKind) => {
     const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
@@ -77,19 +98,91 @@ export default function GameCodeWorkspace({
             value={language}
             onChange={(event) => onLanguageChange(event.target.value as GameSourceLanguage)}
           >
-            <option value="JavaScript/HTML">JavaScript / HTML</option>
+            <option value="JavaScript/HTML">Legacy full HTML</option>
+            <option value="JavaScript">JavaScript modules</option>
             <option value="Python">Python</option>
             <option value="C">C</option>
             <option value="C#">C#</option>
             <option value="C++">C++</option>
             <option value="Blocks">Block coding</option>
           </select>
-          <span>{isHtmlProject ? 'HTML / CSS / JavaScript' : 'Translates to TypeScript'}</span>
+          <span>{isHtmlProject ? 'Legacy full HTML document' : isEntryModuleLanguage ? 'Project files · module entry point' : isScriptFileProject ? 'Project files · linked together' : 'Translates to TypeScript'}</span>
           <button className="play-button" onClick={previewDocument ? onStop : onRun}>
             {previewDocument ? 'Stop preview' : isHtmlProject ? 'Run preview' : 'Translate & Run'}
           </button>
         </div>
-        {language === 'Blocks' ? (
+        {isScriptFileProject ? (
+          <div className="script-file-workspace">
+            <aside className="script-file-explorer" aria-label="Project files">
+              <div className="script-file-explorer-heading">
+                <strong>FILES</strong>
+                <button aria-label="Create file" title="Create file" onClick={onScriptFileCreate}>+</button>
+              </div>
+              <div className="script-file-list">
+                {scriptFiles.map((file) => (
+                  <div className={`script-file-row${file.id === activeScriptFileId ? ' active' : ''}`} key={file.id}>
+                    <button className="script-file-select" onClick={() => onScriptFileSelect(file.id)}>
+                      <span className="script-file-icon">{file.path.split('.').pop()?.toUpperCase().slice(0, 3)}</span>
+                      <span className="script-file-path" title={file.path}>{file.path}</span>
+                      {isEntryModuleLanguage && file.id === entryScriptFileId && <span className="script-file-entry" title="Entry module">●</span>}
+                    </button>
+                    {isEntryModuleLanguage && (
+                      <button
+                        className="script-file-entry-button"
+                        aria-label={`Set ${file.path} as entry module`}
+                        title="Set as entry module"
+                        onClick={() => onScriptFileEntry(file.id)}
+                      >↳</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="script-file-explorer-footer">
+                <span className={scriptFileError ? 'script-file-error' : ''}>
+                  {scriptFileError || `${scriptFiles.length} file${scriptFiles.length === 1 ? '' : 's'}`}
+                </span>
+                <button disabled={scriptFiles.length <= 1 || !activeScriptFile} onClick={() => activeScriptFile && onScriptFileDelete(activeScriptFile.id)}>Delete</button>
+              </div>
+            </aside>
+            <div className="script-file-editor">
+              {activeScriptFile ? (
+                <>
+                  <label className="script-file-name">
+                    <span>Path</span>
+                    <input
+                      aria-label="File path"
+                      value={activeScriptFile.path}
+                      onChange={(event) => onScriptFileRename(activeScriptFile.id, event.target.value)}
+                    />
+                    {isEntryModuleLanguage && activeScriptFile.id === entryScriptFileId && <span className="entry-label">ENTRY</span>}
+                  </label>
+                  <textarea
+                    aria-label={`${activeScriptFile.path} source`}
+                    className="game-code-input"
+                    value={activeScriptFile.content}
+                    onChange={(event) => onChange(event.target.value)}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    wrap="off"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Tab') return
+                      event.preventDefault()
+                      const input = event.currentTarget
+                      const start = input.selectionStart
+                      const end = input.selectionEnd
+                      onChange(`${activeScriptFile.content.slice(0, start)}  ${activeScriptFile.content.slice(end)}`)
+                      requestAnimationFrame(() => input.setSelectionRange(start + 2, start + 2))
+                    }}
+                  />
+                </>
+              ) : (
+                <div className="blocks-empty">Create a source file to start building your game.</div>
+              )}
+            </div>
+          </div>
+        ) : language === 'Blocks' ? (
           <div className="blocks-editor">
             <div className="blocks-toolbar">
               <span>Build your update loop</span>

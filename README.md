@@ -15,7 +15,7 @@ Open the URL shown by Vite. The editor includes:
 - A project Hub on startup with local and private Firebase projects
 - New 2D code-first projects and perspective 3D scene projects
 - A header Back link to the parent site's `../index.html`
-- A code-first workspace for complete, self-authored HTML/CSS/JavaScript games
+- A file-based script workspace with JavaScript/Python modules and legacy full-HTML editing
 - A scene hierarchy and object selection
 - Per-object JavaScript behaviors, plus the legacy player controller script
 - A WebGL viewport rendered with Three.js
@@ -56,26 +56,36 @@ Firebase credentials.
 
 ## Code a game
 
-Choose **New 2D Game** in the Hub to start with a blank game and open the **Code** tab.
-Write a complete HTML document with your own JavaScript, CSS, controls, rules, and
-win/lose conditions, then choose **Run preview**. Veyra does not impose a genre,
-player, timer, or collection goal. The preview runs in a sandboxed iframe; network
-requests and external scripts are blocked, so keep preview assets inline or use data
-URLs. Canvas, WebGL, and WebAssembly APIs are available to the game code.
+Choose **New 2D Game** in the Hub to open a file-based JavaScript project. Edit
+`src/main.js`, add modules with **+**, choose an entry module with the arrow button,
+and run the project with **Translate & Run**. Rename files in the path field; select
+another file to edit it or delete it from the file list. Files are stored with the
+project and included in project JSON exports.
 
-For a constrained, code-first canvas workflow, choose **Python**, **C**, **C#**,
-**C++**, or **Block coding** from the language selector. These are small in-browser
-translators, not full language compilers: implement `setup`, `update`, or `draw`
-using the provided `game` API (`clear`, `rect`, `circle`, `text`, `keyDown`, and
-`log`) and the supported `Math` functions. Python supports function definitions,
-assignments, `if`/`elif`/`else`, and `while`; C-family input supports `void`
-entry functions, basic typed variables, calls, `if`/`else`, and `while`/`for`
-blocks. Imports, pointers, arbitrary APIs, arrays, and external dependencies are
-not supported. The editor displays generated TypeScript and runs its JavaScript
-output in a sandboxed canvas preview. Block coding generates an `update` loop from
-screen-clear, shape, text, and key-conditional blocks. Source buffers and blocks
-are saved with the project; saves, exports, and Firebase publishing include a
-playable HTML snapshot.
+JavaScript modules support relative named imports and exports, for example
+`import { movePlayer } from "./player.js";` and `export function movePlayer(...)`.
+The entry module exports `setup`, `update`, or `draw`. Python projects use separate
+`.py` files and named imports such as `from .helpers import clamp`; functions in
+helper files are importable by name. C, C#, and C++ projects also have separate
+source files, which the restricted translator combines into one game module.
+
+Veyra does not impose a genre, player, timer, or collection goal. The preview runs
+in a sandboxed iframe; network requests and external scripts are blocked. Existing
+projects can still use the **JavaScript / HTML** mode to edit a complete HTML
+document. Canvas, WebGL, and WebAssembly APIs are available in that legacy mode.
+
+For a constrained canvas workflow, choose **Python**, **C**, **C#**, **C++**, or
+**Block coding** from the language selector. These are small in-browser
+translators, not full language compilers. Script files use the supported syntax:
+Python supports function definitions, assignments, `if`/`elif`/`else`, `while`,
+and relative named imports; C-family input supports typed functions and variables,
+calls, `if`/`else`, and `while`/`for` blocks. Their game entry functions use the
+provided `game` API (`clear`, `rect`, `circle`, `text`, `keyDown`, and `log`) and
+supported `Math` functions. Pointers, arbitrary APIs, arrays, and external
+dependencies are not supported. The editor displays generated TypeScript and runs
+its JavaScript output in a sandboxed canvas preview. Block coding generates an
+`update` loop from screen-clear, shape, text, and key-conditional blocks. Saves,
+exports, and Firebase publishing include a playable HTML snapshot.
 
 The **Scene** and **Game** tabs remain available for optional visual editing with
 Three.js and Rapier WASM. Add sprites, lights, cameras, and other objects from
@@ -133,8 +143,9 @@ cloud coding assistant.
 ## Export
 
 Choose **Export HTML5** in the status bar to download a ZIP containing the
-standalone game. Code-first projects export the authored HTML document directly;
-scene-based projects export the built-in HTML5 runtime. Host the ZIP contents on
+standalone game. Legacy HTML projects export the authored document directly;
+file-based script projects compile to a playable HTML snapshot, and scene-based
+projects export the built-in HTML5 runtime. Host the ZIP contents on
 GitHub Pages, Netlify, Cloudflare Pages, or any static web host.
 Object behaviors are currently previewed in the editor and are not included in the
 scene-based standalone runtime; use the full-game Code tab to export custom game logic.

@@ -1,4 +1,4 @@
-import type { GameBlock, GameSourceLanguage } from '../types'
+import type { GameBlock, GameScriptFile, GameScriptLanguage, GameSourceLanguage } from '../types'
 
 export type LanguageCompileResult = {
   typescript: string
@@ -22,14 +22,14 @@ const apiType = `interface GameAPI {
 const allowedGameMethods = new Set(['clear', 'rect', 'circle', 'text', 'keyDown', 'log', 'width', 'height'])
 const allowedMathMethods = new Set(['abs', 'ceil', 'floor', 'max', 'min', 'random', 'round', 'sin', 'cos', 'sqrt', 'tan'])
 const numericTypes = new Set(['int', 'long', 'short', 'byte', 'float', 'double', 'number'])
-const stringTypes = new Set(['string', 'String', 'char'])
+const stringTypes = new Set(['string', 'String', 'char', 'str'])
 const qualifiers = new Set(['public', 'private', 'protected', 'static', 'inline', 'extern', 'virtual', 'final'])
 
 function fail(message: string): never {
   throw new Error(message)
 }
 
-function normalizeExpression(expression: string, language: GameSourceLanguage): string {
+function normalizeExpression(expression: string, language: GameSourceLanguage, functions = new Set<string>()): string {
   let result = expression.trim()
   if (language === 'Python') {
     result = result
@@ -85,6 +85,7 @@ function normalizeExpression(expression: string, language: GameSourceLanguage): 
       if (!allowedMathMethods.has(name.slice(5))) fail(`Math function "${name}" is not allowed.`)
       continue
     }
+    if (functions.has(name)) continue
     fail(`Function "${name}" is not allowed. Use the documented Veyra Game API methods.`)
   }
 
@@ -208,9 +209,11 @@ function validateFunction(name: string, parameters: Parameter[]): string {
 class CLikeParser {
   private readonly tokens: Token[]
   private index = 0
+  private readonly allowedFunctions: Set<string>
 
-  constructor(source: string) {
+  constructor(source: string, allowedFunctions = new Set<string>()) {
     this.tokens = tokenize(source)
+    this.allowedFunctions = allowedFunctions
   }
 
   parse(): string {
@@ -219,18 +222,22 @@ class CLikeParser {
     while (!this.done()) {
       while (qualifiers.has(this.peek())) this.take()
       const returnType = this.take()
-      if (mapType(returnType) !== 'void') fail('Game functions must return void.')
+      const returnTypeName = mapType(returnType)
       const rawName = this.takeIdentifier()
-      const name = normalizeFunctionName(rawName)
+      const isLifecycle = ['setup', 'start', 'update', 'draw'].includes(rawName.toLowerCase())
+      if (isLifecycle && returnTypeName !== 'void') fail('Game lifecycle functions must return void.')
+      const name = isLifecycle ? normalizeFunctionName(rawName) : rawName
       if (names.has(name)) fail(`The ${name} function is declared more than once.`)
       names.add(name)
       this.expect('(')
       const parameters = this.parseParameters()
       this.expect(')')
-      const parameterText = validateFunction(name, parameters)
+      const parameterText = isLifecycle
+        ? validateFunction(name, parameters)
+        : parameters.map((parameter) => `${parameter.name}: ${mapType(parameter.type)}`).join(', ')
       this.expect('{')
       const body = this.parseStatements()
-      functions.push(`function ${name}(${parameterText}): void {\n${body}\n}`)
+      functions.push(`function ${name}(${parameterText}): ${returnTypeName} {\n${body}\n}`)
     }
     if (!functions.some((fn) => fn.startsWith('function update(') || fn.startsWith('function draw('))) {
       fail('Add an update(GameAPI game, float deltaTime) or draw(GameAPI game) function.')
@@ -288,7 +295,7 @@ class CLikeParser {
 
   private parseIf(): string {
     this.expect('if')
-    const condition = normalizeExpression(this.collectParenthesized(), 'C')
+    const condition = normalizeExpression(this.collectParenthesized(), 'C', this.allowedFunctions)
     this.expect('{')
     const body = this.parseStatements()
     let result = `if (${condition}) {\n${body}\n}`
@@ -306,7 +313,7 @@ class CLikeParser {
 
   private parseWhile(): string {
     this.expect('while')
-    const condition = normalizeExpression(this.collectParenthesized(), 'C')
+    const condition = normalizeExpression(this.collectParenthesized(), 'C', this.allowedFunctions)
     this.expect('{')
     const body = this.parseStatements()
     return `while (${condition}) {\n${body}\n}`
@@ -317,9 +324,9 @@ class CLikeParser {
     this.expect('(')
     const init = this.collectUntil(';')
     this.expect(';')
-    const condition = normalizeExpression(this.collectUntil(';'), 'C')
+    const condition = normalizeExpression(this.collectUntil(';'), 'C', this.allowedFunctions)
     this.expect(';')
-    const increment = normalizeExpression(this.collectUntil(')'), 'C')
+    const increment = normalizeExpression(this.collectUntil(')'), 'C', this.allowedFunctions)
     this.expect(')')
     this.expect('{')
     const body = this.parseStatements()
@@ -330,7 +337,7 @@ class CLikeParser {
     const declaration = source.trim().match(/^(const\s+)?([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*=\s*(.+)$/)
     if (declaration) {
       const [, constant, type, name, value] = declaration
-      return `${constant ? 'const' : 'let'} ${name}: ${mapType(type)} = ${normalizeExpression(value, 'C')}`
+      return `${constant ? 'const' : 'let'} ${name}: ${mapType(type)} = ${normalizeExpression(value, 'C', this.allowedFunctions)}`
     }
     return this.renderStatement(source).replace(/;$/, '')
   }
@@ -345,7 +352,7 @@ class CLikeParser {
     let value = ''
     if (this.peek() === '=') {
       this.take()
-      value = normalizeExpression(this.collectUntil(withSemicolon ? ';' : ')'), 'C')
+      value = normalizeExpression(this.collectUntil(withSemicolon ? ';' : ')'), 'C', this.allowedFunctions)
     }
     if (withSemicolon) this.expect(';')
     return `${constant ? 'const' : 'let'} ${name}: ${mapType(type)}${value ? ` = ${value}` : ''}${withSemicolon ? ';' : ''}`
@@ -359,9 +366,9 @@ class CLikeParser {
       const [, name, operator, value] = assignment
       return operator === '++' || operator === '--'
         ? `${name}${operator};`
-        : `${name} ${operator} ${normalizeExpression(value, 'C')};`
+        : `${name} ${operator} ${normalizeExpression(value, 'C', this.allowedFunctions)};`
     }
-    return `${normalizeExpression(expression, 'C')};`
+    return `${normalizeExpression(expression, 'C', this.allowedFunctions)};`
   }
 
   private collectParenthesized(): string {
@@ -430,8 +437,12 @@ type PythonLine = { indent: number; text: string; number: number }
 class PythonParser {
   private readonly lines: PythonLine[]
   private index = 0
+  private readonly allowedFunctions: Set<string>
+  private readonly requireLifecycle: boolean
 
-  constructor(source: string) {
+  constructor(source: string, allowedFunctions = new Set<string>(), requireLifecycle = true) {
+    this.allowedFunctions = allowedFunctions
+    this.requireLifecycle = requireLifecycle
     this.lines = source.split(/\r?\n/).flatMap((raw, index) => {
       if (raw.includes('\t')) fail(`Tabs are not supported for indentation (line ${index + 1}).`)
       const text = raw.trim()
@@ -451,17 +462,32 @@ class PythonParser {
         fail(`Only top-level setup, update, and draw functions are supported (line ${line.number}).`)
       }
       this.index += 1
-      const name = normalizeFunctionName(definition[1])
+      const rawName = definition[1]
+      const isLifecycle = ['setup', 'start', 'update', 'draw'].includes(rawName.toLowerCase())
+      if (isLifecycle && !this.requireLifecycle) {
+        fail(`Lifecycle function "${rawName}" belongs in the entry module.`)
+      }
+      const name = isLifecycle ? normalizeFunctionName(rawName) : rawName
       if (names.has(name)) fail(`The ${name} function is declared more than once.`)
       names.add(name)
-      const parameterNames = definition[2].split(',').map((item) => item.trim()).filter(Boolean)
-      const parameters = parameterNames.map((parameter) => ({ type: 'number', name: parameter }))
-      if (parameters.length) parameters[0].type = 'GameAPI'
-      const parameterText = validateFunction(name, parameters)
+      const parameterSpecs = definition[2].split(',').map((item) => item.trim()).filter(Boolean)
+      const parameters = parameterSpecs.map((parameter, parameterIndex) => {
+        const match = parameter.match(/^([A-Za-z_$][\w$]*)(?:\s*:\s*([A-Za-z_$][\w$]*))?$/)
+        if (!match) fail(`Unsupported parameter "${parameter}" in ${rawName}.`)
+        const type = isLifecycle && parameterIndex === 0
+          ? 'GameAPI'
+          : match[2] ? mapType(match[2]) : 'number'
+        return { name: match[1], type }
+      })
+      const parameterText = isLifecycle
+        ? validateFunction(name, parameters)
+        : parameters.map((parameter) => `${parameter.name}: ${parameter.type}`).join(', ')
       const body = this.parseNested(0)
-      functions.push(`function ${name}(${parameterText}): void {\n${body}\n}`)
+      const returnType = isLifecycle ? 'void' : 'unknown'
+      functions.push(`function ${name}(${parameterText}): ${returnType} {\n${body}\n}`)
     }
-    if (!functions.some((fn) => fn.startsWith('function update(') || fn.startsWith('function draw('))) {
+    if (this.requireLifecycle && !functions.some((fn) =>
+      fn.startsWith('function update(') || fn.startsWith('function draw('))) {
       fail('Add an update(game, delta_time) or draw(game) function.')
     }
     return functions.join('\n\n')
@@ -486,7 +512,7 @@ class PythonParser {
       const loop = line.text.match(/^while\s+(.+)\s*:\s*$/)
       if (loop) {
         this.index += 1
-        const condition = normalizeExpression(loop[1], 'Python')
+        const condition = normalizeExpression(loop[1], 'Python', this.allowedFunctions)
         const body = this.parseNested(indent)
         statements.push(`while (${condition}) {\n${body}\n}`)
         continue
@@ -503,7 +529,7 @@ class PythonParser {
     const match = line.text.match(/^(?:if|elif)\s+(.+)\s*:\s*$/)
     if (!match) fail(`Malformed if statement on line ${line.number}.`)
     this.index += 1
-    const condition = normalizeExpression(match[1], 'Python')
+    const condition = normalizeExpression(match[1], 'Python', this.allowedFunctions)
     const body = this.parseNested(indent)
     let result = `if (${condition}) {\n${body}\n}`
     const next = this.lines[this.index]
@@ -521,16 +547,16 @@ class PythonParser {
     if (line.text === 'pass') return ''
     const returnMatch = line.text.match(/^return(?:\s+(.+))?$/)
     if (returnMatch) {
-      return returnMatch[1] ? `return ${normalizeExpression(returnMatch[1], 'Python')};` : 'return;'
+      return returnMatch[1] ? `return ${normalizeExpression(returnMatch[1], 'Python', this.allowedFunctions)};` : 'return;'
     }
     const assignment = line.text.match(/^([A-Za-z_$][\w$]*)\s*(=|\+=|-=|\*=|\/=|%=)\s*(.+)$/)
     if (assignment) {
       const [, name, operator, expression] = assignment
       return operator === '='
-        ? `var ${name} = ${normalizeExpression(expression, 'Python')};`
-        : `${name} ${operator} ${normalizeExpression(expression, 'Python')};`
+        ? `var ${name} = ${normalizeExpression(expression, 'Python', this.allowedFunctions)};`
+        : `${name} ${operator} ${normalizeExpression(expression, 'Python', this.allowedFunctions)};`
     }
-    return `${normalizeExpression(line.text, 'Python')};`
+    return `${normalizeExpression(line.text, 'Python', this.allowedFunctions)};`
   }
 }
 
@@ -574,37 +600,260 @@ function createBlockSource(blocks: GameBlock[]): string {
   return `function update(game: GameAPI, deltaTime: number): void {\n${statements.map((statement) => `  ${statement.replace(/\n/g, '\n  ')}`).join('\n')}\n}`
 }
 
+type ModuleImport = { specifier: string; names: { imported: string; local: string }[] }
+
+function normalizeFilePath(path: string): string {
+  const parts: string[] = []
+  for (const part of path.replace(/\\/g, '/').split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (!parts.length) fail(`Path "${path}" leaves the project directory.`)
+      parts.pop()
+    } else {
+      parts.push(part)
+    }
+  }
+  if (!parts.length) fail('Source file path cannot be empty.')
+  return parts.join('/')
+}
+
+function resolveModuleFile(
+  importer: GameScriptFile,
+  specifier: string,
+  files: GameScriptFile[],
+  extensions: string[],
+): GameScriptFile {
+  if (!specifier.startsWith('.')) fail(`Module imports must use a relative path (received "${specifier}").`)
+  const directory = normalizeFilePath(importer.path).split('/').slice(0, -1)
+  const base = normalizeFilePath([...directory, specifier].join('/'))
+  const candidates = extensions.some((extension) => base.endsWith(extension))
+    ? [base]
+    : extensions.map((extension) => `${base}${extension}`)
+  const found = candidates.map((candidate) => files.find((file) => normalizeFilePath(file.path) === candidate))
+    .find((file): file is GameScriptFile => file !== undefined)
+  if (!found) fail(`Module "${specifier}" imported by "${importer.path}" was not found.`)
+  return found
+}
+
+function transpileBundle(typescript: string): Promise<LanguageCompileResult> {
+  return import('typescript').then((ts) => {
+    const result = ts.transpileModule(typescript, {
+      compilerOptions: {
+        module: ts.ModuleKind.None,
+        target: ts.ScriptTarget.ES2020,
+        strict: true,
+      },
+      reportDiagnostics: true,
+    })
+    const errors = (result.diagnostics ?? []).filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error)
+    if (errors.length) {
+      const message = errors.map((diagnostic) =>
+        ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
+      ).join('\n')
+      fail(`Could not generate valid TypeScript: ${message}`)
+    }
+    return { typescript, javascript: result.outputText }
+  })
+}
+
+function parseJavaScriptImports(source: string): { source: string; imports: ModuleImport[] } {
+  const imports: ModuleImport[] = []
+  const importLine = /^\s*import\s*\{\s*([^}]+)\s*\}\s*from\s*(['"])([^'"]+)\2\s*;?\s*$/gm
+  const body = source.replace(importLine, (_line, names: string, _quote: string, specifier: string) => {
+    imports.push({
+      specifier,
+      names: names.split(',').map((item) => {
+        const [imported, local] = item.trim().split(/\s+as\s+/)
+        if (!/^[A-Za-z_$][\w$]*$/.test(imported) || (local && !/^[A-Za-z_$][\w$]*$/.test(local))) {
+          fail(`Unsupported named import "${item.trim()}".`)
+        }
+        return { imported, local: local ?? imported }
+      }),
+    })
+    return ''
+  })
+  if (/^\s*import\b/m.test(body)) fail('Use named imports such as `import { helper } from "./helper.js";`.')
+  return { source: body, imports }
+}
+
+function parseJavaScriptExports(source: string): { source: string; names: string[] } {
+  if (/^\s*export\s+default\b/m.test(source)) fail('Default exports are not supported; use named exports.')
+  const names = new Set<string>()
+  for (const match of source.matchAll(/^\s*export\s+(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][\w$]*)/gm)) {
+    names.add(match[1])
+  }
+  const body = source.replace(/^\s*export\s+(?=(?:async\s+)?(?:function|class|const|let|var)\b)/gm, '')
+  const exportList = /^\s*export\s*\{\s*([^}]+)\s*\}\s*;?\s*$/gm
+  const cleaned = body.replace(exportList, (_line, values: string) => {
+    for (const item of values.split(',')) {
+      const name = item.trim()
+      if (!/^[A-Za-z_$][\w$]*$/.test(name)) fail(`Unsupported export "${name}".`)
+      names.add(name)
+    }
+    return ''
+  })
+  if (/^\s*export\b/m.test(cleaned)) fail('Only named function, class, and variable exports are supported.')
+  return { source: cleaned, names: [...names] }
+}
+
+async function compileJavaScriptModules(files: GameScriptFile[], entry: GameScriptFile): Promise<LanguageCompileResult> {
+  const byPath = new Map<string, GameScriptFile>()
+  for (const file of files) {
+    const path = normalizeFilePath(file.path)
+    if (byPath.has(path)) fail(`More than one source file uses the path "${path}".`)
+    byPath.set(path, file)
+  }
+  const compiled = new Map<string, { name: string; code: string; exports: string[] }>()
+  const visiting = new Set<string>()
+  let nextName = 0
+
+  const compileModule = (file: GameScriptFile): string => {
+    const path = normalizeFilePath(file.path)
+    const cached = compiled.get(path)
+    if (cached) return cached.name
+    if (visiting.has(path)) fail(`Circular module dependency detected at "${path}".`)
+    visiting.add(path)
+    const parsedImports = parseJavaScriptImports(file.content)
+    const imports: string[] = []
+    for (const entryImport of parsedImports.imports) {
+      const dependency = resolveModuleFile(file, entryImport.specifier, files, ['.js', '.mjs'])
+      const dependencyName = compileModule(dependency)
+      const dependencyExports = compiled.get(normalizeFilePath(dependency.path))?.exports ?? []
+      for (const binding of entryImport.names) {
+        if (!dependencyExports.includes(binding.imported)) {
+          fail(`Module "${dependency.path}" does not export "${binding.imported}".`)
+        }
+        imports.push(`const ${binding.local} = ${dependencyName}[${JSON.stringify(binding.imported)}];`)
+      }
+    }
+    const parsedExports = parseJavaScriptExports(parsedImports.source)
+    const name = `__veyraModule${nextName++}`
+    const moduleCode = `const ${name} = (() => {\n${imports.join('\n')}\n${parsedExports.source}\nreturn { ${parsedExports.names.map((item) => `${JSON.stringify(item)}: ${item}`).join(', ')} };\n})();`
+    compiled.set(path, { name, code: moduleCode, exports: parsedExports.names })
+    visiting.delete(path)
+    return name
+  }
+
+  const entryName = compileModule(entry)
+  const entryExports = compiled.get(normalizeFilePath(entry.path))?.exports ?? []
+  const lifecycleNames = ['setup', 'update', 'draw']
+  const declarations = lifecycleNames
+    .filter((name) => entryExports.includes(name))
+    .map((name) => `const ${name} = ${entryName}[${JSON.stringify(name)}];`)
+  if (!entryExports.includes('update') && !entryExports.includes('draw')) {
+    fail('The entry module must export an update or draw function.')
+  }
+  const moduleCode = [...compiled.values()].map((item) => item.code).join('\n')
+  return transpileBundle(`${apiType}\n\n${moduleCode}\n${declarations.join('\n')}`)
+}
+
+function parsePythonImports(source: string): { source: string; imports: ModuleImport[] } {
+  const imports: ModuleImport[] = []
+  const importLine = /^\s*from\s+([.\w]+)\s+import\s+([\w,\s]+)\s*$/gm
+  const body = source.replace(importLine, (_line, specifier: string, names: string) => {
+    imports.push({
+      specifier,
+      names: names.split(',').map((item) => {
+        const name = item.trim()
+        if (!/^[A-Za-z_$][\w$]*$/.test(name)) fail(`Unsupported Python import "${name}".`)
+        return { imported: name, local: name }
+      }),
+    })
+    return ''
+  })
+  if (/^\s*(?:from|import)\b/m.test(body)) fail('Use named imports such as `from .helpers import clamp`.')
+  return { source: body, imports }
+}
+
+async function compilePythonModules(files: GameScriptFile[], entry: GameScriptFile): Promise<LanguageCompileResult> {
+  const byPath = new Map<string, GameScriptFile>()
+  for (const file of files) {
+    const path = normalizeFilePath(file.path)
+    if (byPath.has(path)) fail(`More than one source file uses the path "${path}".`)
+    byPath.set(path, file)
+  }
+  const parsed = new Map<string, { source: string; imports: ModuleImport[]; names: Set<string> }>()
+  for (const file of files) {
+    const path = normalizeFilePath(file.path)
+    const module = parsePythonImports(file.content)
+    const names = new Set([...module.source.matchAll(/^\s*def\s+([A-Za-z_$][\w$]*)\s*\(/gm)].map((match) => match[1]))
+    parsed.set(path, { ...module, names })
+  }
+  const order: GameScriptFile[] = []
+  const visiting = new Set<string>()
+  const visited = new Set<string>()
+  const visit = (file: GameScriptFile) => {
+    const path = normalizeFilePath(file.path)
+    if (visiting.has(path)) fail(`Circular module dependency detected at "${path}".`)
+    if (visited.has(path)) return
+    visiting.add(path)
+    const module = parsed.get(path)
+    if (!module) fail(`Module "${path}" was not found.`)
+    for (const imported of module.imports) {
+      const moduleName = imported.specifier.replace(/^\.+/, '').replace(/\./g, '/')
+      const candidate = imported.specifier.startsWith('.')
+        ? resolveModuleFile(file, `./${moduleName}`, files, ['.py'])
+        : resolveModuleFile(file, `./${moduleName}`, files, ['.py'])
+      const dependency = parsed.get(normalizeFilePath(candidate.path))
+      if (!dependency) fail(`Module "${candidate.path}" was not found.`)
+      for (const binding of imported.names) {
+        if (!dependency.names.has(binding.imported)) {
+          fail(`Module "${candidate.path}" does not define "${binding.imported}".`)
+        }
+      }
+      visit(candidate)
+    }
+    visiting.delete(path)
+    visited.add(path)
+    order.push(file)
+  }
+  visit(entry)
+
+  const allNames = order.flatMap((file) => [...(parsed.get(normalizeFilePath(file.path))?.names ?? [])])
+  if (new Set(allNames).size !== allNames.length) fail('Python module function names must be unique across the project.')
+  const output: string[] = []
+  for (const file of order) {
+    const module = parsed.get(normalizeFilePath(file.path))
+    if (!module) continue
+    const importedNames = module.imports.flatMap((item) => item.names.map((name) => name.local))
+    const localNames = [...module.names]
+    const isEntry = normalizeFilePath(file.path) === normalizeFilePath(entry.path)
+    output.push(new PythonParser(module.source, new Set([...importedNames, ...localNames]), isEntry).parse())
+  }
+  return transpileBundle(`${apiType}\n\n${output.join('\n\n')}`)
+}
+
+export async function compileScriptFiles(
+  language: GameScriptLanguage,
+  files: GameScriptFile[],
+  entryFileId: string | null,
+): Promise<LanguageCompileResult> {
+  if (!files.length) fail('Create a script file before compiling this project.')
+  const entry = files.find((file) => file.id === entryFileId) ?? files[0]
+  if (language === 'JavaScript') return compileJavaScriptModules(files, entry)
+  if (language === 'Python') return compilePythonModules(files, entry)
+  const merged = files.map((file) => file.content).join('\n')
+  const functionNames = new Set([...merged.matchAll(/\b(?:void|int|long|short|byte|float|double|number|bool|boolean|string|String|char)\s+([A-Za-z_$][\w$]*)\s*\(/g)]
+    .map((match) => match[1]))
+  return compileGameSource(language, merged, [], functionNames)
+}
+
 export async function compileGameSource(
-  language: Exclude<GameSourceLanguage, 'JavaScript/HTML'>,
+  language: Exclude<GameSourceLanguage, 'JavaScript/HTML' | 'JavaScript'>,
   source: string,
   blocks: GameBlock[] = [],
+  functions = new Set<string>(),
 ): Promise<LanguageCompileResult> {
   const body = language === 'Blocks'
     ? createBlockSource(blocks)
     : language === 'Python'
       ? new PythonParser(source).parse()
-      : new CLikeParser(preprocessCLike(source)).parse()
+      : new CLikeParser(preprocessCLike(source), functions).parse()
   const typescript = `${apiType}\n\n${body}\n`
-  const ts = await import('typescript')
-  const result = ts.transpileModule(typescript, {
-    compilerOptions: {
-      module: ts.ModuleKind.None,
-      target: ts.ScriptTarget.ES2020,
-      strict: true,
-    },
-    reportDiagnostics: true,
-  })
-  const errors = (result.diagnostics ?? []).filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error)
-  if (errors.length) {
-    const message = errors.map((diagnostic) =>
-      ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
-    ).join('\n')
-    fail(`Could not generate valid TypeScript: ${message}`)
-  }
-  return { typescript, javascript: result.outputText }
+  return transpileBundle(typescript)
 }
 
-export function starterSource(language: Exclude<GameSourceLanguage, 'JavaScript/HTML' | 'Blocks'>): string {
+export function starterSource(language: Exclude<GameSourceLanguage, 'JavaScript/HTML' | 'JavaScript' | 'Blocks'>): string {
   switch (language) {
     case 'Python':
       return `def update(game, delta_time):

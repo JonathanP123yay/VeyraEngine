@@ -7,10 +7,10 @@ import PublishedGame from './components/PublishedGame'
 import type { AiEdit } from './lib/ai-edits'
 import { downloadStandaloneGame } from './lib/export'
 import { blankGameCode, createGameScriptDocument, createSandboxedGameDocument } from './lib/game-code'
-import { compileGameSource, starterSource } from './lib/language-compiler'
+import { compileGameSource, compileScriptFiles, starterSource } from './lib/language-compiler'
 import { createObjectScriptWorker, createPlayerScriptWorker } from './lib/script-runtime'
 import { listLocalProjects, loadProject, saveProject } from './lib/storage'
-import type { EditorMode, GameBlock, GameSourceLanguage, ProjectDimension, RunState, SceneObject, VeyraProject } from './types'
+import type { EditorMode, GameBlock, GameScriptFile, GameScriptLanguage, GameSourceLanguage, ProjectDimension, RunState, SceneObject, VeyraProject } from './types'
 import { isRenderableObject } from './types'
 import {
   isFirebaseConfigured,
@@ -34,6 +34,11 @@ const starterScript = `class Player extends Script {
   }
 }`
 
+const starterJavaScriptSource = `export function update(game, deltaTime) {
+  game.clear("#10162a");
+  game.text("Edit src/main.js to start making your game", 24, 40, "#ffffff");
+}`
+
 function normalizeSceneObjects(objects: SceneObject[]): SceneObject[] {
   const sprites = objects.filter((object) => object.kind === 'Sprite')
   if (!sprites.length || sprites.some((object) => object.role)) return objects
@@ -47,8 +52,28 @@ function normalizeSceneObjects(objects: SceneObject[]): SceneObject[] {
 }
 
 function isGameSourceLanguage(value: unknown): value is GameSourceLanguage {
-  return value === 'JavaScript/HTML' || value === 'Python' || value === 'C' ||
+  return value === 'JavaScript/HTML' || value === 'JavaScript' || value === 'Python' || value === 'C' ||
     value === 'C#' || value === 'C++' || value === 'Blocks'
+}
+
+function scriptFileExtension(language: GameScriptLanguage): string {
+  switch (language) {
+    case 'JavaScript': return 'js'
+    case 'Python': return 'py'
+    case 'C': return 'c'
+    case 'C#': return 'cs'
+    case 'C++': return 'cpp'
+  }
+}
+
+function createScriptFile(language: GameScriptLanguage, content?: string): GameScriptFile {
+  const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `source-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const starter = language === 'JavaScript'
+    ? starterJavaScriptSource
+    : starterSource(language)
+  return { id, path: `src/main.${scriptFileExtension(language)}`, language, content: content ?? starter, isEntry: true }
 }
 
 function isGameBlock(value: unknown): value is GameBlock {
@@ -61,11 +86,35 @@ function isGameBlock(value: unknown): value is GameBlock {
     typeof block.color === 'string' && typeof block.text === 'string' && typeof block.key === 'string'
 }
 
+function isGameScriptFile(value: unknown): value is GameScriptFile {
+  if (typeof value !== 'object' || value === null) return false
+  const file = value as Record<string, unknown>
+  return typeof file.id === 'string' && typeof file.path === 'string' &&
+    ['JavaScript', 'Python', 'C', 'C#', 'C++'].includes(String(file.language)) &&
+    typeof file.content === 'string' &&
+    (file.isEntry === undefined || typeof file.isEntry === 'boolean')
+}
+
 function isLanguageSources(value: unknown): value is NonNullable<VeyraProject['languageSources']> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const sources = value as Record<string, unknown>
   return Object.entries(sources).every(([language, source]) =>
-    ['Python', 'C', 'C#', 'C++'].includes(language) && typeof source === 'string')
+    ['JavaScript', 'Python', 'C', 'C#', 'C++'].includes(language) && typeof source === 'string')
+}
+
+function restoreScriptFiles(project: VeyraProject, language: GameSourceLanguage): GameScriptFile[] {
+  if (project.scriptFiles?.length && project.scriptFiles.every(isGameScriptFile)) return project.scriptFiles
+  if (language === 'JavaScript/HTML' || language === 'Blocks') return []
+  const savedSource = project.languageSources?.[language]
+  return [createScriptFile(language, savedSource)]
+}
+
+function getEntryScriptFileId(project: VeyraProject, files: GameScriptFile[], language: GameSourceLanguage): string | null {
+  if (project.entryScriptFileId && files.some((file) => file.id === project.entryScriptFileId && file.language === language)) {
+    return project.entryScriptFileId
+  }
+  return files.find((file) => file.language === language && file.isEntry)?.id ??
+    files.find((file) => file.language === language)?.id ?? null
 }
 
 export default function App() {
@@ -87,6 +136,10 @@ export default function App() {
   const [htmlSource, setHtmlSource] = useState(blankGameCode)
   const [sourceLanguage, setSourceLanguage] = useState<GameSourceLanguage>('JavaScript/HTML')
   const [languageSources, setLanguageSources] = useState<NonNullable<VeyraProject['languageSources']>>({})
+  const [scriptFiles, setScriptFiles] = useState<GameScriptFile[]>([])
+  const [activeScriptFileId, setActiveScriptFileId] = useState<string | null>(null)
+  const [entryScriptFileId, setEntryScriptFileId] = useState<string | null>(null)
+  const [scriptFileError, setScriptFileError] = useState('')
   const [blocks, setBlocks] = useState<GameBlock[]>([])
   const [typescriptOutput, setTypescriptOutput] = useState('')
   const [compilerError, setCompilerError] = useState('')
@@ -173,7 +226,8 @@ export default function App() {
     ? htmlSource
     : sourceLanguage === 'Blocks'
       ? ''
-      : languageSources[sourceLanguage] ?? starterSource(sourceLanguage)
+      : scriptFiles.find((file) => file.id === activeScriptFileId)?.content ??
+        (sourceLanguage === 'JavaScript' ? languageSources.JavaScript ?? starterJavaScriptSource : languageSources[sourceLanguage] ?? starterSource(sourceLanguage))
 
   const addLine = useCallback((line: string) => {
     setConsoleLines((lines) => [...lines.slice(-49), `${new Date().toLocaleTimeString()}  ${line}`])
@@ -185,6 +239,19 @@ export default function App() {
       setHtmlSource(blankGameCode)
       setGameCode(blankGameCode)
     }
+    if (language !== 'JavaScript/HTML' && language !== 'Blocks') {
+      let files = scriptFiles.filter((file) => file.language === language)
+      if (!files.length) {
+        const content = languageSources[language]
+        const file = createScriptFile(language, content)
+        files = [file]
+        setScriptFiles((current) => [...current, file])
+      }
+      const entry = files.find((file) => file.isEntry) ?? files[0]
+      setEntryScriptFileId(entry.id)
+      setActiveScriptFileId(entry.id)
+      setScriptFileError('')
+    }
     setPreviewDocument(null)
     setCompilerError('')
     setTypescriptOutput('')
@@ -195,11 +262,84 @@ export default function App() {
       setHtmlSource(source)
       setGameCode(source)
     } else if (sourceLanguage !== 'Blocks') {
-      setLanguageSources((current) => ({ ...current, [sourceLanguage]: source }))
+      setScriptFiles((current) => current.map((file) =>
+        file.id === activeScriptFileId ? { ...file, content: source } : file))
+      if (sourceLanguage === 'JavaScript' || activeScriptFileId === entryScriptFileId) {
+        setLanguageSources((current) => ({ ...current, [sourceLanguage]: source }))
+      }
     }
     setPreviewDocument(null)
     setCompilerError('')
     setTypescriptOutput('')
+  }
+
+  const createScriptModule = () => {
+    if (sourceLanguage === 'JavaScript/HTML' || sourceLanguage === 'Blocks') return
+    const extension = scriptFileExtension(sourceLanguage)
+    const existingPaths = new Set(scriptFiles.map((file) => file.path.toLocaleLowerCase()))
+    const modulePrefix = sourceLanguage === 'Python' ? 'module_' : 'module-'
+    let number = 1
+    while (existingPaths.has(`src/${modulePrefix}${number}.${extension}`.toLocaleLowerCase())) number += 1
+    const isJavaScript = sourceLanguage === 'JavaScript'
+    const moduleFile: GameScriptFile = {
+      id: typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `module-${Date.now()}`,
+      path: `src/${modulePrefix}${number}.${extension}`,
+      language: sourceLanguage,
+      content: isJavaScript ? 'export function helper(value) {\n  return value;\n}\n' : '',
+      isEntry: false,
+    }
+    setScriptFiles((current) => [...current, moduleFile])
+    setActiveScriptFileId(moduleFile.id)
+    setScriptFileError('')
+    setPreviewDocument(null)
+  }
+
+  const renameScriptFile = (id: string, path: string) => {
+    const normalizedPath = path.replace(/\\/g, '/').trim()
+    if (!normalizedPath) {
+      setScriptFileError('A source file needs a path.')
+      return
+    }
+    if (scriptFiles.some((file) => file.id !== id && file.path.toLocaleLowerCase() === normalizedPath.toLocaleLowerCase())) {
+      setScriptFileError(`A file named "${normalizedPath}" already exists.`)
+      return
+    }
+    setScriptFiles((current) => current.map((file) => file.id === id ? { ...file, path: normalizedPath } : file))
+    setScriptFileError('')
+    setPreviewDocument(null)
+  }
+
+  const deleteScriptFile = (id: string) => {
+    const languageFiles = scriptFiles.filter((file) => file.language === sourceLanguage)
+    if (languageFiles.length <= 1) return
+    const remaining = scriptFiles.filter((file) => file.id !== id)
+    setScriptFiles(remaining)
+    if (id === activeScriptFileId) {
+      const next = languageFiles.find((file) => file.id !== id)
+      setActiveScriptFileId(next?.id ?? null)
+    }
+    if (id === entryScriptFileId) {
+      const nextEntry = languageFiles.find((file) => file.id !== id)
+      setEntryScriptFileId(nextEntry?.id ?? null)
+      setScriptFiles((current) => current.map((file) =>
+        file.language === sourceLanguage ? { ...file, isEntry: file.id === nextEntry?.id } : file))
+    }
+    setPreviewDocument(null)
+    setCompilerError('')
+  }
+
+  const setScriptEntry = (id: string) => {
+    setEntryScriptFileId(id)
+    setScriptFiles((current) => current.map((file) =>
+      file.language === sourceLanguage ? { ...file, isEntry: file.id === id } : file))
+    setScriptFileError('')
+  }
+
+  const selectScriptFile = (id: string) => {
+    setActiveScriptFileId(id)
+    setScriptFileError('')
   }
 
   const changeBlocks = (nextBlocks: GameBlock[]) => {
@@ -213,7 +353,11 @@ export default function App() {
     try {
       const result = sourceLanguage === 'Blocks'
         ? await compileGameSource(sourceLanguage, '', blocks)
-        : await compileGameSource(sourceLanguage, languageSources[sourceLanguage] ?? starterSource(sourceLanguage), blocks)
+        : await compileScriptFiles(
+          sourceLanguage,
+          scriptFiles.filter((file) => file.language === sourceLanguage),
+          entryScriptFileId,
+        )
       setTypescriptOutput(result.typescript)
       setCompilerError('')
       return createGameScriptDocument(result.javascript)
@@ -222,7 +366,7 @@ export default function App() {
       setCompilerError(message)
       throw error
     }
-  }, [blocks, gameCode, htmlSource, languageSources, sourceLanguage])
+  }, [blocks, entryScriptFileId, gameCode, htmlSource, scriptFiles, sourceLanguage])
 
   const save = useCallback(async () => {
     setSaving(true)
@@ -243,6 +387,8 @@ export default function App() {
         sourceLanguage,
         languageSources,
         blocks,
+        scriptFiles,
+        entryScriptFileId: entryScriptFileId ?? undefined,
         ...(snapshot !== null ? { gameCode: snapshot } : {}),
       }
       await saveProject(project)
@@ -253,7 +399,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [addLine, blocks, buildCurrentGameSnapshot, firebaseUserId, languageSources, objects, projectName, script, gameTitle, duration, goalCount, projectId, projectDimension, sourceLanguage])
+  }, [addLine, blocks, buildCurrentGameSnapshot, entryScriptFileId, firebaseUserId, languageSources, objects, projectName, script, scriptFiles, gameTitle, duration, goalCount, projectId, projectDimension, sourceLanguage])
 
   const startRun = () => {
     const collectibleCount = objects.filter((object) => isRenderableObject(object) && object.role === 'collectible' && object.visible).length
@@ -512,6 +658,8 @@ export default function App() {
       sourceLanguage,
       languageSources,
       blocks,
+      scriptFiles,
+      entryScriptFileId: entryScriptFileId ?? undefined,
       ...(snapshot !== null ? { gameCode: snapshot } : {}),
     }
     try {
@@ -575,11 +723,16 @@ export default function App() {
     setCompiledScript(starterScript)
     setScriptStatus('Compiled')
     setBehaviorStatus('')
-    setGameCode(dimension === '3D' ? null : blankGameCode)
+    setGameCode(null)
     setHtmlSource(blankGameCode)
-    setSourceLanguage('JavaScript/HTML')
+    setSourceLanguage('JavaScript')
     setLanguageSources({})
     setBlocks([])
+    const starterFile = createScriptFile('JavaScript')
+    setScriptFiles([starterFile])
+    setActiveScriptFileId(starterFile.id)
+    setEntryScriptFileId(starterFile.id)
+    setScriptFileError('')
     setTypescriptOutput('')
     setCompilerError('')
     setPreviewDocument(null)
@@ -611,6 +764,12 @@ export default function App() {
       setSourceLanguage(loadedLanguage)
       setHtmlSource(loadedLanguage === 'JavaScript/HTML' ? project.gameCode ?? blankGameCode : blankGameCode)
       setLanguageSources(project.languageSources ?? {})
+      const loadedFiles = restoreScriptFiles(project, loadedLanguage)
+      const entryFileId = getEntryScriptFileId(project, loadedFiles, loadedLanguage)
+      setScriptFiles(loadedFiles)
+      setActiveScriptFileId(entryFileId)
+      setEntryScriptFileId(entryFileId)
+      setScriptFileError('')
       setBlocks(project.blocks ?? [])
       setTypescriptOutput('')
       setCompilerError('')
@@ -641,6 +800,9 @@ export default function App() {
       if (project.languageSources !== undefined && !isLanguageSources(project.languageSources)) {
         throw new Error('Project has invalid language source data')
       }
+      if (project.scriptFiles !== undefined && (!Array.isArray(project.scriptFiles) || !project.scriptFiles.every(isGameScriptFile))) {
+        throw new Error('Project has invalid source files')
+      }
       if (project.blocks !== undefined && (!Array.isArray(project.blocks) || !project.blocks.every(isGameBlock))) {
         throw new Error('Project has invalid block data')
       }
@@ -659,6 +821,12 @@ export default function App() {
       setSourceLanguage(loadedLanguage)
       setHtmlSource(loadedLanguage === 'JavaScript/HTML' ? project.gameCode ?? blankGameCode : blankGameCode)
       setLanguageSources(project.languageSources ?? {})
+      const loadedFiles = restoreScriptFiles(project, loadedLanguage)
+      const entryFileId = getEntryScriptFileId(project, loadedFiles, loadedLanguage)
+      setScriptFiles(loadedFiles)
+      setActiveScriptFileId(entryFileId)
+      setEntryScriptFileId(entryFileId)
+      setScriptFileError('')
       setBlocks(project.blocks ?? [])
       setTypescriptOutput('')
       setCompilerError('')
@@ -684,7 +852,8 @@ export default function App() {
     const project: VeyraProject = {
       id: projectId, name: projectName, title: gameTitle, objects, script,
       ...(snapshot !== null ? { gameCode: snapshot } : {}),
-      sourceLanguage, languageSources, blocks,
+      sourceLanguage, languageSources, blocks, scriptFiles,
+      entryScriptFileId: entryScriptFileId ?? undefined,
       duration, goalCount, dimension: projectDimension, updatedAt: new Date().toISOString(),
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }))
@@ -797,6 +966,8 @@ export default function App() {
         sourceLanguage,
         languageSources,
         blocks,
+        scriptFiles,
+        entryScriptFileId: entryScriptFileId ?? undefined,
         ...(snapshot !== null ? { gameCode: snapshot } : {}),
       }
       await saveProject(project)
@@ -1060,10 +1231,19 @@ export default function App() {
                 typescriptOutput={typescriptOutput}
                 compilerError={compilerError}
                 blocks={blocks}
+                scriptFiles={scriptFiles.filter((file) => file.language === sourceLanguage)}
+                activeScriptFileId={activeScriptFileId}
+                entryScriptFileId={entryScriptFileId}
+                scriptFileError={scriptFileError}
                 previewDocument={previewDocument}
                 onChange={changeLanguageSource}
                 onLanguageChange={changeSourceLanguage}
                 onBlocksChange={changeBlocks}
+                onScriptFileSelect={selectScriptFile}
+                onScriptFileCreate={createScriptModule}
+                onScriptFileDelete={deleteScriptFile}
+                onScriptFileRename={renameScriptFile}
+                onScriptFileEntry={setScriptEntry}
                 onRun={runGameCode}
                 onStop={() => setPreviewDocument(null)}
                 onError={reportScriptError}

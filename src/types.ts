@@ -14,7 +14,15 @@ export type SceneObject = {
 
 export type ProjectDimension = '2D' | '3D'
 
-export type GameSourceLanguage = 'JavaScript/HTML' | 'Python' | 'C' | 'C#' | 'C++' | 'Blocks'
+export type GameSourceLanguage = 'JavaScript/HTML' | 'JavaScript' | 'Python' | 'C' | 'C#' | 'C++' | 'Blocks'
+export type GameScriptLanguage = Exclude<GameSourceLanguage, 'JavaScript/HTML' | 'Blocks'>
+export type GameScriptFile = {
+  id: string
+  path: string
+  language: GameScriptLanguage
+  content: string
+  isEntry?: boolean
+}
 export type GameBlockKind = 'clear' | 'rectangle' | 'circle' | 'text' | 'keyRectangle'
 export type GameBlock = {
   id: string
@@ -51,4 +59,6 @@ export type VeyraProject = {
   sourceLanguage?: GameSourceLanguage
   languageSources?: Partial<Record<Exclude<GameSourceLanguage, 'Blocks'>, string>>
   blocks?: GameBlock[]
+  scriptFiles?: GameScriptFile[]
+  entryScriptFileId?: string
 }
