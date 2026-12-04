@@ -1,6 +1,7 @@
 import JSZip from 'jszip'
+import type { VeyraProject } from '../types'
 
-export async function downloadStandaloneGame() {
+export async function downloadStandaloneGame(project?: VeyraProject) {
   const zip = new JSZip()
 
   const html = `<!doctype html>
@@ -31,6 +32,9 @@ start.onclick=()=>{reset();running=true;screen.classList.add('hidden')}})();`
   zip.file('index.html', html)
   zip.file('game.css', css)
   zip.file('game.js', js)
+  if (project) {
+    zip.file('game-data/project.json', JSON.stringify(project, null, 2))
+  }
   zip.file('README.txt', 'Signal Scout standalone HTML5 export. Host these files on any static web server.')
 
   const blob = await zip.generateAsync({ type: 'blob' })

@@ -8,3 +8,12 @@ export type SceneObject = {
 
 export type EditorMode = 'edit' | 'play' | 'paused'
 export type RunState = 'Title' | 'Running' | 'Paused' | 'Won' | 'Lost'
+
+export type VeyraProject = {
+  id: string
+  name: string
+  objects: SceneObject[]
+  script: string
+  updatedAt: string
+  ownerId?: string
+}

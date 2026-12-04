@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import GameViewport from './components/GameViewport'
 import { downloadStandaloneGame } from './lib/export'
 import { loadProject, saveProject } from './lib/storage'
-import type { EditorMode, RunState, SceneObject } from './types'
+import type { EditorMode, RunState, SceneObject, VeyraProject } from './types'
+import {
+  isFirebaseConfigured,
+  signInFirebaseGuest,
+  signOutFirebase,
+  subscribeToFirebaseAuth,
+  uploadFirebaseAsset,
+} from './lib/firebase'
 
 const initialObjects: SceneObject[] = [
   { id: 'camera', name: 'Main Camera', kind: 'Camera', position: [0, 2, 16], visible: true },
@@ -34,6 +41,10 @@ export default function App() {
   ])
   const [projectName, setProjectName] = useState('Signal Scout')
   const [saving, setSaving] = useState(false)
+  const [firebaseUserId, setFirebaseUserId] = useState<string | null>(null)
+  const [cloudStatus, setCloudStatus] = useState(isFirebaseConfigured() ? 'Not signed in' : 'Local only')
+  const [uploadedAssets, setUploadedAssets] = useState<{ name: string; url: string }[]>([])
+  const assetInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     loadProject('signal-scout').then((project) => {
@@ -44,6 +55,11 @@ export default function App() {
     })
   }, [])
 
+  useEffect(() => subscribeToFirebaseAuth((user) => {
+    setFirebaseUserId(user?.uid ?? null)
+    setCloudStatus(user ? `Cloud: ${user.uid.slice(0, 8)}…` : isFirebaseConfigured() ? 'Not signed in' : 'Local only')
+  }), [])
+
   const selected = objects.find((object) => object.id === selectedId) ?? objects[0]
 
   const addLine = useCallback((line: string) => {
@@ -52,10 +68,18 @@ export default function App() {
 
   const save = useCallback(async () => {
     setSaving(true)
-    await saveProject({ id: 'signal-scout', name: projectName, objects, script, updatedAt: new Date().toISOString() })
-    addLine('Project saved to IndexedDB')
+    const project: VeyraProject = {
+      id: 'signal-scout',
+      name: projectName,
+      objects,
+      script,
+      updatedAt: new Date().toISOString(),
+      ownerId: firebaseUserId ?? undefined,
+    }
+    await saveProject(project)
+    addLine(firebaseUserId ? 'Project saved locally and to Firebase' : 'Project saved to IndexedDB')
     setTimeout(() => setSaving(false), 350)
-  }, [addLine, objects, projectName, script])
+  }, [addLine, firebaseUserId, objects, projectName, script])
 
   const startRun = () => {
     setRestartKey((key) => key + 1)
@@ -114,8 +138,36 @@ export default function App() {
   }
 
   const exportGame = async () => {
-    await downloadStandaloneGame()
+    const project: VeyraProject = {
+      id: 'signal-scout',
+      name: projectName,
+      objects,
+      script,
+      updatedAt: new Date().toISOString(),
+      ownerId: firebaseUserId ?? undefined,
+    }
+    await downloadStandaloneGame(project)
     addLine('Standalone HTML5 export downloaded')
+  }
+
+  const signIn = async () => {
+    const user = await signInFirebaseGuest()
+    if (user) addLine(`Signed in to Firebase as guest ${user.uid.slice(0, 8)}…`)
+  }
+
+  const signOut = async () => {
+    await signOutFirebase()
+    addLine('Signed out of Firebase')
+  }
+
+  const uploadAsset = async (file: File) => {
+    try {
+      const uploaded = await uploadFirebaseAsset('signal-scout', file)
+      setUploadedAssets((current) => [...current, uploaded])
+      addLine(`Uploaded ${uploaded.name} to Firebase Storage`)
+    } catch (error) {
+      addLine(error instanceof Error ? error.message : 'Asset upload failed')
+    }
   }
 
   return (
@@ -131,6 +183,15 @@ export default function App() {
             {editorMode === 'edit' ? '▶  Play' : '■  Stop'}
           </button>
           <button className="icon-button" title="Save" onClick={save}>{saving ? '…' : '◎'}</button>
+          {isFirebaseConfigured() ? (
+            <button
+              className="cloud-button"
+              title={cloudStatus}
+              onClick={firebaseUserId ? signOut : signIn}
+            >
+              {firebaseUserId ? 'Cloud ✓' : 'Cloud'}
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -208,7 +269,24 @@ export default function App() {
               <div className="assets-grid">
                 <label className="asset-folder">📁 Scenes</label>
                 <label className="asset-folder">📁 Scripts</label>
-                <label className="asset-folder">📁 Assets</label>
+                <button className="asset-folder" onClick={() => assetInputRef.current?.click()} disabled={!firebaseUserId}>
+                  📁 Assets
+                </button>
+                <input
+                  ref={assetInputRef}
+                  type="file"
+                  hidden
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    if (file) void uploadAsset(file)
+                    event.target.value = ''
+                  }}
+                />
+                {uploadedAssets.map((asset) => (
+                  <a className="asset-card" key={asset.url} href={asset.url} target="_blank" rel="noreferrer">
+                    <span>FX</span><b>{asset.name}</b>
+                  </a>
+                ))}
                 <label className="asset-card"><span>TS</span><b>Player.ts</b></label>
               </div>
             ) : (
@@ -248,7 +326,7 @@ export default function App() {
       </main>
 
       <footer className="statusbar">
-        <div><span className="status-dot" /> WebGL2 ready · Rapier WASM ready</div>
+            <div><span className="status-dot" /> WebGL2 ready · Rapier WASM ready · {cloudStatus}</div>
         <div>{projectName} · 2D project · <button onClick={exportGame}>Export HTML5</button></div>
       </footer>
     </div>

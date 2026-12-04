@@ -41,3 +41,23 @@ screen without leaving Play mode.
 Choose **Export HTML5** in the status bar to download `signal-scout-html5.zip`.
 The ZIP contains a self-contained static game that can be hosted on GitHub Pages,
 Netlify, Cloudflare Pages, or any static web host.
+
+## Firebase
+
+Copy `.env.example` to `.env.local` and fill every `VITE_FIREBASE_*` value from
+Firebase Console > Project settings > General > Your apps > Web app. Firebase web
+configuration values are public and belong in environment variables; never add a
+Firebase Admin private key or service-account JSON to this repository.
+
+Enable:
+
+- Authentication > Sign-in method > Anonymous
+- Firestore Database
+- Storage
+
+The app keeps projects in IndexedDB first and synchronizes signed-in projects to
+Firestore. Asset uploads use Firebase Storage under the project and user path.
+Without Firebase configuration, Veyra remains fully usable as a local editor.
+
+Deployment rules are included in `firestore.rules` and `storage.rules`. Deploy
+them with the Firebase CLI after selecting your project.

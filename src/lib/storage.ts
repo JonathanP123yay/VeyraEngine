@@ -1,5 +1,11 @@
 const DB_NAME = 'veyra-engine'
 const STORE_NAME = 'projects'
+import type { VeyraProject } from '../types'
+import {
+  getFirebaseClient,
+  loadFirebaseProject,
+  saveFirebaseProject,
+} from './firebase'
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -12,7 +18,7 @@ function openDatabase(): Promise<IDBDatabase> {
   })
 }
 
-export async function saveProject(project: unknown): Promise<void> {
+export async function saveProject(project: VeyraProject): Promise<void> {
   const db = await openDatabase()
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
@@ -21,16 +27,27 @@ export async function saveProject(project: unknown): Promise<void> {
     tx.onerror = () => reject(tx.error)
   })
   db.close()
+
+  if (getFirebaseClient()?.auth.currentUser) {
+    await saveFirebaseProject(project)
+  }
 }
 
-export async function loadProject(id: string): Promise<any | undefined> {
+export async function loadProject(id: string): Promise<VeyraProject | undefined> {
+  if (getFirebaseClient()?.auth.currentUser) {
+    const cloudProject = await loadFirebaseProject(id)
+    if (cloudProject) return cloudProject
+  }
+
   const db = await openDatabase()
-  const project = await new Promise<any | undefined>((resolve, reject) => {
+  const project = await new Promise<VeyraProject | undefined>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly')
     const request = tx.objectStore(STORE_NAME).get(id)
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
   db.close()
-  return project
+  if (project) return project
+
+  return loadFirebaseProject(id)
 }

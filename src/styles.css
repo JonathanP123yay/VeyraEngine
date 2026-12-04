@@ -44,6 +44,10 @@ button { color: inherit; cursor: pointer; }
 .icon-button { width: 34px; }
 .icon-button:disabled { opacity: .35; cursor: default; }
 .play-button { border-color: #7dd3fc55; padding: 0 14px; color: #eaffff; background: #183642; }
+.cloud-button {
+  height: 30px; border: 1px solid #303746; border-radius: 6px;
+  background: #202631; color: #9fe0f4; padding: 0 9px; font-size: 11px;
+}
 
 .workspace {
   min-height: 0;
