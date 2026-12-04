@@ -104,7 +104,8 @@ reopened, and exported independently.
 Choose **New 3D Game** in the Hub to start a scene-based project with a perspective
 camera. Add cubes, spheres, and cylinders from **GameObject**; orbit the Scene view
 with the right mouse button (or Alt-drag), and zoom with the mouse wheel. In Play
-mode, WASD or arrow keys move the player across the X/Z ground plane.
+mode, WASD or arrow keys fly relative to the camera, Space ascends, Shift descends,
+right-drag looks around, and the mouse wheel adjusts the camera distance.
 
 ### Object behaviors
 
@@ -112,7 +113,7 @@ Select any scene object and add a behavior in **Object Behaviour**. Behaviors ru
 in isolated Web Workers and receive `update(deltaTime)` each frame. Change
 `this.position`, `this.rotation`, or `this.scale` using their `x`, `y`, and `z`
 properties. `Input.axis("Horizontal")` and `Input.axis("Vertical")` read WASD or
-arrow keys. For example:
+arrow keys, and `Input.axis("Altitude")` reads Space/Shift in 3D. For example:
 
 ```js
 class Spinner extends Script {

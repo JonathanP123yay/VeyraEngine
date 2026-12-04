@@ -575,7 +575,7 @@ export default function App() {
     }
 
     if (scriptChanged) {
-      const worker = await createPlayerScriptWorker(nextScript)
+      const worker = await createPlayerScriptWorker(nextScript, projectDimension)
       worker.terminate()
     }
 
@@ -592,7 +592,7 @@ export default function App() {
       setSelectedId(players[0]?.id ?? nextObjects[0]?.id ?? '')
     }
     addLine(`Applied ${edits.length} AI edit${edits.length === 1 ? '' : 's'}`)
-  }, [addLine, duration, editorMode, gameTitle, goalCount, objects, script, selectedId])
+  }, [addLine, duration, editorMode, gameTitle, goalCount, objects, projectDimension, script, selectedId])
 
   const createObject = (kind: SceneObject['kind'] = 'Empty', role?: SceneObject['role']) => {
     const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -943,7 +943,7 @@ export default function App() {
 
   const compileScript = async () => {
     try {
-      const worker = await createPlayerScriptWorker(script)
+      const worker = await createPlayerScriptWorker(script, projectDimension)
       worker.terminate()
       setCompiledScript(script)
       setScriptStatus('Compiled successfully')
@@ -966,7 +966,7 @@ export default function App() {
         position: selected.position,
         rotation: selected.rotation ?? [0, 0, 0],
         scale: selected.scale ?? [1, 1, 1],
-      })
+      }, projectDimension)
       worker.terminate()
       setBehaviorStatus('Compiled successfully')
       addLine(`${selected.name} behavior compiled in an isolated Web Worker`)
@@ -1057,7 +1057,9 @@ export default function App() {
         void save()
       } else if (event.key === 'Delete' && editorMode === 'edit') {
         removeSelected()
-      } else if (event.code === 'Space' && editorMode !== 'edit' && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
+      } else if (event.code === 'Space' && editorMode !== 'edit' &&
+        !(projectDimension === '3D' && runState === 'Running') &&
+        !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
         event.preventDefault()
         togglePause()
       } else if (event.key === 'Escape') {
@@ -1478,7 +1480,7 @@ export default function App() {
               {selected.kind !== 'Script' && (
                 <section className="inspector-section">
                   <h3>Object Behavior <span>⌃</span></h3>
-                  <p className="behavior-help">Use update(deltaTime) to change this object's position, rotation, or scale. Input.axis("Horizontal") and Input.axis("Vertical") read WASD or arrow keys.</p>
+                  <p className="behavior-help">Use update(deltaTime) to change this object's position, rotation, or scale. Input.axis("Horizontal") and Input.axis("Vertical") read WASD or arrow keys; in 3D, Input.axis("Altitude") reads Space/Shift.</p>
                   <textarea
                     className="script-editor"
                     aria-label={`${selected.name} behavior code`}

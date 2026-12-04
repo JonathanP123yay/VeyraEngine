@@ -47,7 +47,7 @@ Available changes:
 {"action":"set_role","target":"sprite id or exact name","value":"decor"}
 {"action":"delete_object","target":"object id or exact name"}
 {"action":"set_player_script","value":"complete JavaScript class extending Script"}
-Use at most 8 changes. Positions must stay within -20..20. Game goal must not exceed the number of visible collectibles after your proposed changes. Keep any script within Veyra's supported API: class Player extends Script, update(deltaTime), Input.axis("Horizontal"/"Vertical"), and this.move(horizontal, vertical, deltaTime). Use plain JavaScript, not TypeScript. For advice without edits use an empty changes array. Do not use Markdown fences.`
+Use at most 8 changes. Positions must stay within -20..20. Game goal must not exceed the number of visible collectibles after your proposed changes. Keep any script within Veyra's supported API: class Player extends Script, update(deltaTime), Input.axis("Horizontal"/"Vertical"/"Altitude"), and this.move(horizontal, vertical, deltaTime). In 3D, WASD or arrows fly relative to the camera, Space ascends, and Shift descends. Use plain JavaScript, not TypeScript. For advice without edits use an empty changes array. Do not use Markdown fences.`
 
 function errorText(reason: unknown, fallback: string) {
   if (reason instanceof Error) return reason.message

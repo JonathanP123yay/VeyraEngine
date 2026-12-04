@@ -1,10 +1,17 @@
+import type { ProjectDimension } from '../types'
+
 export type ScriptTransform = {
   position: [number, number, number]
   rotation: [number, number, number]
   scale: [number, number, number]
 }
 
-export function createPlayerScriptWorker(source: string): Promise<Worker> {
+export type MovementBasis = {
+  right: { x: number; y: number; z: number }
+  forward: { x: number; y: number; z: number }
+}
+
+export function createPlayerScriptWorker(source: string, dimension: ProjectDimension = '2D'): Promise<Worker> {
   const className = source.match(/class\s+([A-Za-z_$][\w$]*)\s+extends\s+Script/)?.[1]
   if (!className) {
     return Promise.reject(new Error('Script must declare a class that extends Script'))
@@ -14,13 +21,33 @@ export function createPlayerScriptWorker(source: string): Promise<Worker> {
     for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'Worker', 'indexedDB', 'caches']) {
       try { self[name] = undefined; } catch {}
     }
-    let axes = { Horizontal: 0, Vertical: 0 };
+    const is3D = ${JSON.stringify(dimension === '3D')};
+    let axes = { Horizontal: 0, Vertical: 0, Altitude: 0 };
+    let movementBasis = {
+      right: { x: 1, y: 0, z: 0 },
+      forward: { x: 0, y: 0, z: -1 },
+    };
     const Input = { axis: (name) => axes[name] || 0 };
     class Script {
       move(horizontal, vertical, deltaTime) {
         const dt = Number.isFinite(deltaTime) ? deltaTime : 0;
         const speed = Number.isFinite(Number(this.speed)) ? Number(this.speed) : 0;
-        this._movement = { x: horizontal * speed * dt, y: vertical * speed * dt };
+        if (!is3D) {
+          this._movement = { x: horizontal * speed * dt, y: vertical * speed * dt, z: 0 };
+          return;
+        }
+        const movement = {
+          x: movementBasis.right.x * horizontal + movementBasis.forward.x * vertical,
+          y: movementBasis.right.y * horizontal + movementBasis.forward.y * vertical + axes.Altitude,
+          z: movementBasis.right.z * horizontal + movementBasis.forward.z * vertical,
+        };
+        const magnitude = Math.hypot(movement.x, movement.y, movement.z);
+        const scale = magnitude > 1 ? 1 / magnitude : 1;
+        this._movement = {
+          x: movement.x * scale * speed * dt,
+          y: movement.y * scale * speed * dt,
+          z: movement.z * scale * speed * dt,
+        };
       }
     }
     let player;
@@ -35,7 +62,8 @@ export function createPlayerScriptWorker(source: string): Promise<Worker> {
       if (!player) return;
       try {
         axes = event.data.axes;
-        player._movement = { x: 0, y: 0 };
+        movementBasis = event.data.movementBasis;
+        player._movement = { x: 0, y: 0, z: 0 };
         player.update(event.data.deltaTime);
         self.postMessage({ type: 'frame', movement: player._movement });
       } catch (error) {
@@ -76,7 +104,11 @@ export function createPlayerScriptWorker(source: string): Promise<Worker> {
   })
 }
 
-export function createObjectScriptWorker(source: string, initialTransform: ScriptTransform): Promise<Worker> {
+export function createObjectScriptWorker(
+  source: string,
+  initialTransform: ScriptTransform,
+  dimension: ProjectDimension = '2D',
+): Promise<Worker> {
   const className = source.match(/class\s+([A-Za-z_$][\w$]*)\s+extends\s+Script/)?.[1]
   if (!className) {
     return Promise.reject(new Error('Behavior must declare a class that extends Script'))
@@ -86,7 +118,12 @@ export function createObjectScriptWorker(source: string, initialTransform: Scrip
     for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'Worker', 'indexedDB', 'caches']) {
       try { self[name] = undefined; } catch {}
     }
-    let axes = { Horizontal: 0, Vertical: 0 };
+    const is3D = ${JSON.stringify(dimension === '3D')};
+    let axes = { Horizontal: 0, Vertical: 0, Altitude: 0 };
+    let movementBasis = {
+      right: { x: 1, y: 0, z: 0 },
+      forward: { x: 0, y: 0, z: -1 },
+    };
     const Input = { axis: (name) => axes[name] || 0 };
     const initialTransform = ${JSON.stringify(initialTransform)};
     class Script {
@@ -98,8 +135,21 @@ export function createObjectScriptWorker(source: string, initialTransform: Scrip
       move(horizontal, vertical, deltaTime) {
         const dt = Number.isFinite(deltaTime) ? deltaTime : 0;
         const speed = Number.isFinite(Number(this.speed)) ? Number(this.speed) : 0;
-        this.position.x += horizontal * speed * dt;
-        this.position.y += vertical * speed * dt;
+        if (!is3D) {
+          this.position.x += horizontal * speed * dt;
+          this.position.y += vertical * speed * dt;
+          return;
+        }
+        const movement = {
+          x: movementBasis.right.x * horizontal + movementBasis.forward.x * vertical,
+          y: movementBasis.right.y * horizontal + movementBasis.forward.y * vertical + axes.Altitude,
+          z: movementBasis.right.z * horizontal + movementBasis.forward.z * vertical,
+        };
+        const magnitude = Math.hypot(movement.x, movement.y, movement.z);
+        const scale = magnitude > 1 ? 1 / magnitude : 1;
+        this.position.x += movement.x * scale * speed * dt;
+        this.position.y += movement.y * scale * speed * dt;
+        this.position.z += movement.z * scale * speed * dt;
       }
     }
     let behavior;
@@ -114,6 +164,7 @@ export function createObjectScriptWorker(source: string, initialTransform: Scrip
       if (!behavior) return;
       try {
         axes = event.data.axes;
+        movementBasis = event.data.movementBasis;
         behavior.update(event.data.deltaTime);
         const vector = (value) => [value.x, value.y, value.z];
         self.postMessage({

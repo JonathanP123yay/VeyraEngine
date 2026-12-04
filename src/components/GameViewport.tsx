@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { isRenderableObject } from '../types'
 import type { ProjectDimension, RunState, SceneObject } from '../types'
-import { createObjectScriptWorker, createPlayerScriptWorker, type ScriptTransform } from '../lib/script-runtime'
+import { createObjectScriptWorker, createPlayerScriptWorker, type MovementBasis, type ScriptTransform } from '../lib/script-runtime'
 
 type Props = {
   runState: RunState
@@ -45,7 +45,7 @@ export default function GameViewport({
     let scriptWorker: Worker | null = null
     const behaviorWorkers = new Map<string, { worker: Worker; pending: boolean; timeout: number; name: string }>()
     let scriptStepPending = false
-    let scriptMovement: { x: number; y: number } | null = null
+    let scriptMovement: { x: number; y: number; z: number } | null = null
     let scriptStepTimeout = 0
     let runEnded = false
 
@@ -239,7 +239,13 @@ export default function GameViewport({
       let dragging: { id: string; mesh: THREE.Object3D } | undefined
       let orbiting = false
       const pointerDown = (event: PointerEvent) => {
-        if (viewMode !== 'Scene' || stateRef.current !== 'Title' || !renderer) return
+        if (!renderer) return
+        if (dimension === '3D' && stateRef.current === 'Running' && event.button === 2) {
+          orbiting = true
+          event.preventDefault()
+          return
+        }
+        if (viewMode !== 'Scene' || stateRef.current !== 'Title') return
         if (dimension === '3D' && (event.button === 2 || event.altKey)) {
           orbiting = true
           event.preventDefault()
@@ -314,23 +320,39 @@ export default function GameViewport({
       window.addEventListener('pointerup', pointerUp)
 
       const keys = new Set<string>()
-      const keyDown = (event: KeyboardEvent) => keys.add(event.key.toLowerCase())
+      const keyDown = (event: KeyboardEvent) => {
+        const key = event.key.toLowerCase()
+        keys.add(key)
+        if (dimension === '3D' && stateRef.current === 'Running' &&
+          [' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+          event.preventDefault()
+        }
+      }
       const keyUp = (event: KeyboardEvent) => keys.delete(event.key.toLowerCase())
       const readAxes = () => ({
         Horizontal: Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft')),
         Vertical: Number(keys.has('w') || keys.has('arrowup')) - Number(keys.has('s') || keys.has('arrowdown')),
+        Altitude: Number(keys.has(' ')) - Number(keys.has('shift')),
       })
+      const readMovementBasis = (): MovementBasis => {
+        const forward = camera.getWorldDirection(new THREE.Vector3()).normalize()
+        const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize()
+        return {
+          right: { x: right.x, y: right.y, z: right.z },
+          forward: { x: forward.x, y: forward.y, z: forward.z },
+        }
+      }
       window.addEventListener('keydown', keyDown)
       window.addEventListener('keyup', keyUp)
 
       if (!playerObject?.behavior?.trim()) {
-        createPlayerScriptWorker(script).then((worker) => {
+        createPlayerScriptWorker(script, dimension).then((worker) => {
           if (disposed) {
             worker.terminate()
             return
           }
           scriptWorker = worker
-          worker.onmessage = (event: MessageEvent<{ type: string; message?: string; movement?: { x: number; y: number } }>) => {
+          worker.onmessage = (event: MessageEvent<{ type: string; message?: string; movement?: { x: number; y: number; z: number } }>) => {
             window.clearTimeout(scriptStepTimeout)
             scriptStepPending = false
             if (event.data.type === 'frame' && event.data.movement) {
@@ -362,7 +384,7 @@ export default function GameViewport({
           rotation: object.rotation ?? [0, 0, 0],
           scale: object.scale ?? [1, 1, 1],
         }
-        createObjectScriptWorker(object.behavior, transform).then((worker) => {
+        createObjectScriptWorker(object.behavior, transform, dimension).then((worker) => {
           if (disposed) {
             worker.terminate()
             return
@@ -439,14 +461,15 @@ export default function GameViewport({
 
         if (stateRef.current === 'Running' && playerBody) {
           const axes = readAxes()
+          const movementBasis = readMovementBasis()
           if (scriptMovement) {
             const position = playerBody.translation()
             const x = Math.max(-7.2, Math.min(7.2, position.x + scriptMovement.x))
             const y = dimension === '3D'
-              ? position.y
+              ? Math.max(-3.5, Math.min(7.2, position.y + scriptMovement.y))
               : Math.max(-3.5, Math.min(3.5, position.y + scriptMovement.y))
             const z = dimension === '3D'
-              ? Math.max(-7.2, Math.min(7.2, position.z + scriptMovement.y))
+              ? Math.max(-7.2, Math.min(7.2, position.z + (scriptMovement.z ?? 0)))
               : 0
             playerBody.setTranslation({ x, y, z }, true)
             scriptMovement = null
@@ -455,6 +478,7 @@ export default function GameViewport({
             scriptStepPending = true
             scriptWorker.postMessage({
               axes,
+              movementBasis,
               deltaTime: delta,
             })
             scriptStepTimeout = window.setTimeout(() => {
@@ -475,7 +499,7 @@ export default function GameViewport({
               behaviorWorkers.delete(id)
               onScriptError(`${behavior.name}: behavior update timed out and was stopped`)
             }, 250)
-            behavior.worker.postMessage({ axes, deltaTime: delta })
+            behavior.worker.postMessage({ axes, movementBasis, deltaTime: delta })
           }
 
           if (duration > 0) {
@@ -516,7 +540,7 @@ export default function GameViewport({
         if (position && stateRef.current === 'Running') {
           playerMesh.position.set(position.x, position.y, position.z)
           if (!playerObject?.behavior?.trim()) playerMesh.rotation.y = spin * 0.8
-          if (dimension === '3D' && viewMode === 'Game' && camera instanceof THREE.PerspectiveCamera) {
+          if (dimension === '3D' && camera instanceof THREE.PerspectiveCamera) {
             cameraTarget.set(position.x, position.y, position.z)
             updateOrbitCamera()
           }
@@ -591,5 +615,13 @@ export default function GameViewport({
     }
   }, [restartKey, onCollect, onTime, onEnd, onScriptError, objects, dimension, duration, goalCount, script, viewMode, activeTool, onSelect, onTransform, showGrid])
 
-  return <div className="game-viewport" ref={mountRef} aria-label="Game viewport" />
+  return (
+    <div className="game-viewport" ref={mountRef} aria-label="Game viewport">
+      {dimension === '3D' && runState === 'Running' && (
+        <div className="flight-controls" aria-label="3D flight controls">
+          WASD / arrows: fly · Space: ascend · Shift: descend · Right-drag: look
+        </div>
+      )}
+    </div>
+  )
 }
