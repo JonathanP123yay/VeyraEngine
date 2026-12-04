@@ -16,6 +16,7 @@ Open the URL shown by Vite. The editor includes:
 - New 2D code-first projects and perspective 3D scene projects
 - A header Back link to the parent site's `../index.html`
 - A file-based script workspace with JavaScript/Python modules and legacy full-HTML editing
+- Imports for arbitrary project assets and editable JavaScript, Python, C, C#, and C++ source files
 - A scene hierarchy and object selection
 - Per-object JavaScript behaviors, plus the legacy player controller script
 - A WebGL viewport rendered with Three.js
@@ -81,6 +82,12 @@ The entry module exports `setup`, `update`, or `draw`. Python projects use separ
 `.py` files and named imports such as `from .helpers import clamp`; functions in
 helper files are importable by name. C, C#, and C++ projects also have separate
 source files, which the restricted translator combines into one game module.
+
+Use **Import any file** in the Project asset panel to add any file type to a project.
+Assets are saved locally, included in project JSON and HTML5 ZIP exports, and
+synchronized to Firebase Storage when a signed-in project is saved. Use
+**Import source** to add `.js`/`.mjs`, `.py`, `.c`, `.cs`, `.cc`/`.cpp`/`.cxx`,
+and `.h`/`.hpp` files as editable modules; their names and contents are preserved.
 
 Veyra does not impose a genre, player, timer, or collection goal. The preview runs
 in a sandboxed iframe; network requests and external scripts are blocked. Existing

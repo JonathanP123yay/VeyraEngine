@@ -23,6 +23,14 @@ export type GameScriptFile = {
   content: string
   isEntry?: boolean
 }
+export type ProjectAsset = {
+  id: string
+  name: string
+  type: string
+  size: number
+  dataUrl?: string
+  storagePath?: string
+}
 export type GameBlockKind = 'clear' | 'rectangle' | 'circle' | 'text' | 'keyRectangle'
 export type GameBlock = {
   id: string
@@ -61,4 +69,5 @@ export type VeyraProject = {
   blocks?: GameBlock[]
   scriptFiles?: GameScriptFile[]
   entryScriptFileId?: string
+  assets?: ProjectAsset[]
 }

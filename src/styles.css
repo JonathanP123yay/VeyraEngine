@@ -281,7 +281,7 @@ button { color: inherit; cursor: pointer; }
 .bottom-tabs { height: 32px; display: flex; border-bottom: 1px solid #252a35; }
 .bottom-tabs button { height: 32px; font-size: 12px; border-right: 1px solid #252a35; }
 .bottom-tabs button.active { color: #e2e8f1; background: #1a1f29; border-top: 2px solid #19d3f0; }
-.assets-grid { display: flex; align-items: flex-start; gap: 14px; padding: 12px; }
+.assets-grid { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px; padding: 12px; max-height: 150px; overflow: auto; }
 .asset-folder, .asset-card {
   width: 82px; height: 72px; display: grid; place-items: center;
   border: 1px solid #252b38; border-radius: 6px; background: #171b24; color: #aeb8c7;
@@ -289,10 +289,12 @@ button { color: inherit; cursor: pointer; }
 }
 button.asset-folder { cursor: pointer; }
 button.asset-folder:disabled { opacity: .4; cursor: not-allowed; }
+.asset-card { width: 132px; padding: 6px; text-decoration: none; overflow: hidden; }
 .transform-field { margin: 8px 0; }
 .transform-field > span { display: block; margin-bottom: 4px; color: #8792a3; font-size: 10px; text-transform: capitalize; }
 .asset-card span { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 5px; background: #f037a5; color: white; font-weight: 900; }
-.asset-card b { font-size: 10px; }
+.asset-card b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.asset-card small { color: #7f8a9b; font-size: 9px; }
 .console-lines { height: 118px; overflow: auto; padding: 8px 12px; color: #94a4ba; font: 11px/1.7 ui-monospace, monospace; }
 
 .inspector-name {

@@ -26,7 +26,7 @@ import {
   type Firestore,
 } from 'firebase/firestore'
 import { getDownloadURL, getStorage, ref, uploadBytes, type FirebaseStorage } from 'firebase/storage'
-import type { VeyraProject } from '../types'
+import type { ProjectAsset, VeyraProject } from '../types'
 
 export type FirebaseClient = {
   app: FirebaseApp
@@ -137,7 +137,7 @@ export async function loadFirebaseProject(id: string): Promise<VeyraProject | un
   const firebase = getFirebaseClient()
   if (!firebase) return undefined
   const snapshot = await getDoc(doc(firebase.firestore, 'projects', id))
-  return snapshot.exists() ? fromFirebaseProject(snapshot.data()) : undefined
+  return snapshot.exists() ? hydrateProjectAssets(fromFirebaseProject(snapshot.data()), firebase.storage) : undefined
 }
 
 export async function listFirebaseProjects(ownerId: string): Promise<VeyraProject[]> {
@@ -160,11 +160,70 @@ export async function saveFirebaseProject(project: VeyraProject): Promise<void> 
   if (!firebase) throw new Error('Firebase is not configured')
 
   const ownerId = firebase.auth.currentUser?.uid
+  if (!ownerId) throw new Error('Sign in before saving cloud projects')
+  const assets = await Promise.all((project.assets ?? []).map(async (asset) => {
+    if (!asset.dataUrl) {
+      if (asset.storagePath?.startsWith(`projects/${project.id}/${ownerId}/`)) return asset
+      throw new Error(`Asset "${asset.name}" has no file data to save`)
+    }
+    if (!asset.dataUrl.startsWith('data:')) throw new Error(`Asset "${asset.name}" has an invalid data URL`)
+
+    const response = await fetch(asset.dataUrl)
+    if (!response.ok) throw new Error(`Could not read asset "${asset.name}"`)
+    const blob = await response.blob()
+    const safeName = asset.name.replace(/[^a-zA-Z0-9._-]/g, '-')
+    const safeId = asset.id.replace(/[^a-zA-Z0-9_-]/g, '-')
+    const storagePath = `projects/${project.id}/${ownerId}/asset-${safeId}-${safeName}`
+    await uploadBytes(ref(firebase.storage, storagePath), blob, {
+      contentType: asset.type || 'application/octet-stream',
+    })
+    const metadata = { ...asset }
+    delete metadata.dataUrl
+    return { ...metadata, storagePath }
+  }))
   await setDoc(doc(firebase.firestore, 'projects', project.id), {
     ...project,
+    assets,
     ownerId,
     updatedAt: serverTimestamp(),
   }, { merge: true })
+}
+
+async function hydrateProjectAssets(project: VeyraProject, storage: FirebaseStorage): Promise<VeyraProject> {
+  if (project.assets === undefined) return project
+  if (!Array.isArray(project.assets)) throw new Error('The saved project contains invalid asset metadata')
+  if (!project.assets.length) return project
+  if (project.assets.some((asset) =>
+    !asset || typeof asset.id !== 'string' || typeof asset.name !== 'string' ||
+    typeof asset.type !== 'string' || typeof asset.size !== 'number' || !Number.isFinite(asset.size) || asset.size < 0 ||
+    (asset.dataUrl !== undefined && typeof asset.dataUrl !== 'string') ||
+    (asset.storagePath !== undefined && typeof asset.storagePath !== 'string'))) {
+    throw new Error('The saved project contains invalid asset metadata')
+  }
+  const assets = await Promise.all(project.assets.map(async (asset: ProjectAsset) => {
+    if (asset.dataUrl) {
+      if (!asset.dataUrl.startsWith('data:')) throw new Error(`Asset "${asset.name}" has an invalid data URL`)
+      return asset
+    }
+    const ownerPath = typeof project.ownerId === 'string'
+      ? `projects/${project.id}/${project.ownerId}/`
+      : ''
+    if (!ownerPath || !asset.storagePath?.startsWith(ownerPath)) {
+      throw new Error(`Asset "${asset.name}" is missing a valid Firebase Storage path`)
+    }
+    const downloadUrl = await getDownloadURL(ref(storage, asset.storagePath))
+    const response = await fetch(downloadUrl)
+    if (!response.ok) throw new Error(`Could not download asset "${asset.name}" (${response.status})`)
+    const blob = await response.blob()
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error(`Could not read asset "${asset.name}"`))
+      reader.onerror = () => reject(reader.error ?? new Error(`Could not read asset "${asset.name}"`))
+      reader.readAsDataURL(blob)
+    })
+    return { ...asset, dataUrl }
+  }))
+  return { ...project, assets }
 }
 
 export async function publishFirebaseProject(project: VeyraProject): Promise<string> {
@@ -183,7 +242,8 @@ export async function publishFirebaseProject(project: VeyraProject): Promise<str
     throw new Error('A different Firebase account already owns this project ID')
   }
 
-  const projectFile = new Blob([JSON.stringify(project)], { type: 'application/json' })
+  const publishableProject = await hydrateProjectAssets(project, firebase.storage)
+  const projectFile = new Blob([JSON.stringify(publishableProject)], { type: 'application/json' })
   const projectRef = ref(firebase.storage, `published-games/${project.id}/${ownerId}/project.json`)
   await uploadBytes(projectRef, projectFile, {
     contentType: 'application/json',

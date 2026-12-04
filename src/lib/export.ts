@@ -17,6 +17,14 @@ export async function downloadStandaloneGame(project?: VeyraProject) {
   const zip = new JSZip()
   const title = project?.title ?? project?.name ?? 'Signal Scout'
   const fileName = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'veyra-game'
+  for (const asset of project?.assets ?? []) {
+    if (!asset.dataUrl) throw new Error(`Asset "${asset.name}" is missing its file data`)
+    const response = await fetch(asset.dataUrl)
+    if (!response.ok) throw new Error(`Could not read asset "${asset.name}"`)
+    const safeName = asset.name.replace(/[\\/]/g, '-').replace(/\.\./g, '-')
+    const safeId = asset.id.replace(/[^a-zA-Z0-9_-]/g, '-')
+    zip.file(`assets/${safeId}-${safeName}`, await response.blob())
+  }
   if (project && typeof project.gameCode === 'string') {
     zip.file('index.html', project.gameCode)
     zip.file('game-data/project.json', JSON.stringify(project, null, 2))

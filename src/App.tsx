@@ -10,7 +10,7 @@ import { blankGameCode, createGameScriptDocument, createSandboxedGameDocument } 
 import { compileGameSource, compileScriptFiles, starterSource } from './lib/language-compiler'
 import { createObjectScriptWorker, createPlayerScriptWorker } from './lib/script-runtime'
 import { listLocalProjects, loadProject, saveProject } from './lib/storage'
-import type { EditorMode, GameBlock, GameScriptFile, GameScriptLanguage, GameSourceLanguage, ProjectDimension, RunState, SceneObject, VeyraProject } from './types'
+import type { EditorMode, GameBlock, GameScriptFile, GameScriptLanguage, GameSourceLanguage, ProjectAsset, ProjectDimension, RunState, SceneObject, VeyraProject } from './types'
 import { isRenderableObject } from './types'
 import {
   isFirebaseConfigured,
@@ -69,10 +69,44 @@ function scriptFileExtension(language: GameScriptLanguage): string {
   }
 }
 
-function createScriptFile(language: GameScriptLanguage, content?: string): GameScriptFile {
-  const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+function scriptLanguageForFileName(name: string): GameScriptLanguage | null {
+  const extension = name.split('.').pop()?.toLowerCase()
+  switch (extension) {
+    case 'js':
+    case 'mjs': return 'JavaScript'
+    case 'py': return 'Python'
+    case 'c': return 'C'
+    case 'cs': return 'C#'
+    case 'cc':
+    case 'cpp':
+    case 'cxx':
+    case 'h':
+    case 'hpp': return 'C++'
+    default: return null
+  }
+}
+
+function createFileId(prefix: string): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
-    : `source-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read file'))
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read file'))
+    reader.readAsDataURL(file)
+  })
+}
+
+function formatAssetSize(size: number): string {
+  return size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KB`
+}
+
+function createScriptFile(language: GameScriptLanguage, content?: string): GameScriptFile {
+  const id = createFileId('source')
   const starter = language === 'JavaScript'
     ? starterJavaScriptSource
     : starterSource(language)
@@ -96,6 +130,18 @@ function isGameScriptFile(value: unknown): value is GameScriptFile {
     ['JavaScript', 'Python', 'C', 'C#', 'C++'].includes(String(file.language)) &&
     typeof file.content === 'string' &&
     (file.isEntry === undefined || typeof file.isEntry === 'boolean')
+}
+
+function isProjectAsset(value: unknown): value is ProjectAsset {
+  if (typeof value !== 'object' || value === null) return false
+  const asset = value as Record<string, unknown>
+  return typeof asset.id === 'string' &&
+    typeof asset.name === 'string' &&
+    typeof asset.type === 'string' &&
+    typeof asset.size === 'number' && Number.isFinite(asset.size) && asset.size >= 0 &&
+    (asset.dataUrl === undefined || (typeof asset.dataUrl === 'string' && asset.dataUrl.startsWith('data:'))) &&
+    (asset.storagePath === undefined || typeof asset.storagePath === 'string') &&
+    (typeof asset.dataUrl === 'string' || typeof asset.storagePath === 'string')
 }
 
 function isLanguageSources(value: unknown): value is NonNullable<VeyraProject['languageSources']> {
@@ -148,6 +194,7 @@ export default function App() {
   const [sourceLanguage, setSourceLanguage] = useState<GameSourceLanguage>('JavaScript/HTML')
   const [languageSources, setLanguageSources] = useState<NonNullable<VeyraProject['languageSources']>>({})
   const [scriptFiles, setScriptFiles] = useState<GameScriptFile[]>([])
+  const [projectAssets, setProjectAssets] = useState<ProjectAsset[]>([])
   const [activeScriptFileId, setActiveScriptFileId] = useState<string | null>(null)
   const [entryScriptFileId, setEntryScriptFileId] = useState<string | null>(null)
   const [scriptFileError, setScriptFileError] = useState('')
@@ -187,6 +234,8 @@ export default function App() {
   const [publishedLink, setPublishedLink] = useState('')
   const [publishMessage, setPublishMessage] = useState('')
   const assetInputRef = useRef<HTMLInputElement>(null)
+  const localAssetInputRef = useRef<HTMLInputElement>(null)
+  const sourceInputRef = useRef<HTMLInputElement>(null)
   const projectInputRef = useRef<HTMLInputElement>(null)
   const spriteInputRef = useRef<HTMLInputElement>(null)
 
@@ -403,6 +452,7 @@ export default function App() {
         languageSources,
         blocks,
         scriptFiles,
+        assets: projectAssets,
         entryScriptFileId: entryScriptFileId ?? undefined,
         ...(snapshot !== null ? { gameCode: snapshot } : {}),
       }
@@ -414,7 +464,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [addLine, blocks, buildCurrentGameSnapshot, entryScriptFileId, firebaseUserId, languageSources, objects, projectName, script, scriptFiles, gameTitle, duration, goalCount, projectId, projectDimension, sourceLanguage])
+  }, [addLine, blocks, buildCurrentGameSnapshot, entryScriptFileId, firebaseUserId, languageSources, objects, projectName, projectAssets, script, scriptFiles, gameTitle, duration, goalCount, projectId, projectDimension, sourceLanguage])
 
   const startRun = () => {
     const collectibleCount = objects.filter((object) => isRenderableObject(object) && object.role === 'collectible' && object.visible).length
@@ -674,6 +724,7 @@ export default function App() {
       languageSources,
       blocks,
       scriptFiles,
+      assets: projectAssets,
       entryScriptFileId: entryScriptFileId ?? undefined,
       ...(snapshot !== null ? { gameCode: snapshot } : {}),
     }
@@ -761,6 +812,73 @@ export default function App() {
     }
   }
 
+  const importProjectAssets = async (files: File[]) => {
+    try {
+      const imported = await Promise.all(files.map(async (file): Promise<ProjectAsset> => ({
+        id: createFileId('asset'),
+        name: file.name,
+        type: file.type || 'application/octet-stream',
+        size: file.size,
+        dataUrl: await readFileAsDataUrl(file),
+      })))
+      setProjectAssets((current) => [...current, ...imported])
+      addLine(`Imported ${imported.length} file${imported.length === 1 ? '' : 's'} into project assets`)
+    } catch (error) {
+      addLine(error instanceof Error ? `File import failed: ${error.message}` : 'File import failed')
+    }
+  }
+
+  const importSourceFiles = async (files: File[]) => {
+    try {
+      const imported: GameScriptFile[] = []
+      const usedPaths = new Set(scriptFiles.map((file) => file.path.toLocaleLowerCase()))
+      const hasEntry = new Set(scriptFiles.filter((file) => file.isEntry).map((file) => file.language))
+      for (const file of files) {
+        const language = scriptLanguageForFileName(file.name)
+        if (!language) continue
+
+        const baseName = file.name.replace(/[\\/]/g, '-').replace(/[^\w.-]/g, '-')
+        const lastDot = baseName.lastIndexOf('.')
+        const stem = lastDot > 0 ? baseName.slice(0, lastDot) : baseName
+        const extension = lastDot > 0 ? baseName.slice(lastDot) : `.${scriptFileExtension(language)}`
+        let path = `src/${stem}${extension}`
+        let suffix = 2
+        while (usedPaths.has(path.toLocaleLowerCase())) {
+          path = `src/${stem}-${suffix}${extension}`
+          suffix += 1
+        }
+        usedPaths.add(path.toLocaleLowerCase())
+        const isEntry = !hasEntry.has(language)
+        hasEntry.add(language)
+        imported.push({
+          id: createFileId('source'),
+          path,
+          language,
+          content: await file.text(),
+          isEntry,
+        })
+      }
+
+      if (!imported.length) {
+        addLine('No supported source files were selected. Use .js/.mjs, .py, .c, .cs, .cc/.cpp/.cxx, or .h/.hpp files.')
+        return
+      }
+
+      setScriptFiles((current) => [...current, ...imported])
+      setSourceLanguage(imported[0].language)
+      setActiveScriptFileId(imported[0].id)
+      const entryFile = imported.find((file) => file.language === imported[0].language && file.isEntry) ??
+        scriptFiles.find((file) => file.language === imported[0].language && file.isEntry)
+      if (entryFile) setEntryScriptFileId(entryFile.id)
+      setScriptFileError('')
+      setPreviewDocument(null)
+      setViewMode('Code')
+      addLine(`Imported ${imported.length} source file${imported.length === 1 ? '' : 's'} as editable modules`)
+    } catch (error) {
+      addLine(error instanceof Error ? `Source import failed: ${error.message}` : 'Source import failed')
+    }
+  }
+
   const newProject = (dimension: ProjectDimension = '2D') => {
     const newId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
@@ -787,6 +905,7 @@ export default function App() {
     setBlocks([])
     const starterFile = createScriptFile('JavaScript')
     setScriptFiles([starterFile])
+    setProjectAssets([])
     setActiveScriptFileId(starterFile.id)
     setEntryScriptFileId(starterFile.id)
     setScriptFileError('')
@@ -806,6 +925,9 @@ export default function App() {
         addLine('Project could not be found')
         return
       }
+      if (project.assets !== undefined && (!Array.isArray(project.assets) || !project.assets.every(isProjectAsset))) {
+        throw new Error('Project has invalid assets')
+      }
       setProjectId(project.id)
       setProjectName(project.name)
       setProjectDimension(project.dimension ?? '2D')
@@ -824,6 +946,7 @@ export default function App() {
       const loadedFiles = restoreScriptFiles(project, loadedLanguage)
       const entryFileId = getEntryScriptFileId(project, loadedFiles, loadedLanguage)
       setScriptFiles(loadedFiles)
+      setProjectAssets(project.assets ?? [])
       setActiveScriptFileId(entryFileId)
       setEntryScriptFileId(entryFileId)
       setScriptFileError('')
@@ -860,6 +983,12 @@ export default function App() {
       if (project.scriptFiles !== undefined && (!Array.isArray(project.scriptFiles) || !project.scriptFiles.every(isGameScriptFile))) {
         throw new Error('Project has invalid source files')
       }
+      if (project.assets !== undefined && (
+        !Array.isArray(project.assets) ||
+        !project.assets.every((asset) => isProjectAsset(asset) && typeof asset.dataUrl === 'string')
+      )) {
+        throw new Error('Project has invalid assets')
+      }
       if (project.blocks !== undefined && (!Array.isArray(project.blocks) || !project.blocks.every(isGameBlock))) {
         throw new Error('Project has invalid block data')
       }
@@ -881,6 +1010,7 @@ export default function App() {
       const loadedFiles = restoreScriptFiles(project, loadedLanguage)
       const entryFileId = getEntryScriptFileId(project, loadedFiles, loadedLanguage)
       setScriptFiles(loadedFiles)
+      setProjectAssets(project.assets ?? [])
       setActiveScriptFileId(entryFileId)
       setEntryScriptFileId(entryFileId)
       setScriptFileError('')
@@ -907,7 +1037,7 @@ export default function App() {
       return
     }
     const project: VeyraProject = {
-      id: projectId, name: projectName, title: gameTitle, objects, script,
+      id: projectId, name: projectName, title: gameTitle, objects, script, assets: projectAssets,
       ...(snapshot !== null ? { gameCode: snapshot } : {}),
       sourceLanguage, languageSources, blocks, scriptFiles,
       entryScriptFileId: entryScriptFileId ?? undefined,
@@ -929,15 +1059,8 @@ export default function App() {
         return
       }
 
-      const imageData = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read image'))
-        reader.onerror = () => reject(reader.error ?? new Error('Could not read image'))
-        reader.readAsDataURL(file)
-      })
-      const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `sprite-${Date.now()}`
+      const imageData = await readFileAsDataUrl(file)
+      const id = createFileId('sprite')
       setObjects((current) => [...current, {
         id, name: file.name.replace(/\.[^.]+$/, ''), kind: 'Sprite',
         position: [0, 0, 0], visible: true, color: '#ffffff', role: 'decor', imageData,
@@ -1024,6 +1147,7 @@ export default function App() {
         languageSources,
         blocks,
         scriptFiles,
+        assets: projectAssets,
         entryScriptFileId: entryScriptFileId ?? undefined,
         ...(snapshot !== null ? { gameCode: snapshot } : {}),
       }
@@ -1135,7 +1259,7 @@ export default function App() {
           <button onClick={() => setMenuOpen(menuOpen === 'Edit' ? null : 'Edit')}>Edit</button>
           <button onClick={() => setMenuOpen(menuOpen === 'View' ? null : 'View')}>View</button>
           <button onClick={() => setCreateMenuOpen((open) => !open)}>GameObject</button>
-          <button onClick={() => spriteInputRef.current?.click()}>Assets</button>
+          <button onClick={() => localAssetInputRef.current?.click()}>Assets</button>
           <button onClick={() => setMenuOpen(menuOpen === 'Tools' ? null : 'Tools')}>Tools</button>
         </nav>
         {menuOpen && (
@@ -1374,16 +1498,47 @@ export default function App() {
               <div className="assets-grid">
                 <label className="asset-folder">📁 Scenes</label>
                 <label className="asset-folder">📁 Scripts</label>
+                <label className="asset-folder">📁 Assets</label>
+                <button className="asset-folder" onClick={() => localAssetInputRef.current?.click()}>
+                  Import any file
+                </button>
+                <input
+                  ref={localAssetInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files ?? [])
+                    if (files.length) void importProjectAssets(files)
+                    event.target.value = ''
+                  }}
+                />
+                <button className="asset-folder" onClick={() => sourceInputRef.current?.click()}>
+                  Import source
+                </button>
+                <input
+                  ref={sourceInputRef}
+                  type="file"
+                  accept=".js,.mjs,.py,.c,.cs,.cc,.cpp,.cxx,.h,.hpp"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files ?? [])
+                    if (files.length) void importSourceFiles(files)
+                    event.target.value = ''
+                  }}
+                />
                 <button className="asset-folder" onClick={() => assetInputRef.current?.click()} disabled={!firebaseUserId}>
-                  📁 Assets
+                  Upload to Firebase
                 </button>
                 <input
                   ref={assetInputRef}
                   type="file"
+                  multiple
                   hidden
                   onChange={(event) => {
-                    const file = event.target.files?.[0]
-                    if (file) void uploadAsset(file)
+                    const files = Array.from(event.target.files ?? [])
+                    for (const file of files) void uploadAsset(file)
                     event.target.value = ''
                   }}
                 />
@@ -1412,6 +1567,13 @@ export default function App() {
                     event.target.value = ''
                   }}
                 />
+                {projectAssets.map((asset) => (
+                  <a className="asset-card" key={asset.id} href={asset.dataUrl} download={asset.name}>
+                    <span>{asset.name.split('.').pop()?.slice(0, 3).toUpperCase() ?? 'FILE'}</span>
+                    <b title={asset.name}>{asset.name}</b>
+                    <small>{formatAssetSize(asset.size)}</small>
+                  </a>
+                ))}
                 {uploadedAssets.map((asset) => (
                   <a className="asset-card" key={asset.url} href={asset.url} target="_blank" rel="noreferrer">
                     <span>FX</span><b>{asset.name}</b>
