@@ -1,0 +1,166 @@
+:root {
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #dfe7f3;
+  background: #0b0d12;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 980px; min-height: 620px; overflow: hidden; }
+button, input, textarea { font: inherit; }
+button { color: inherit; cursor: pointer; }
+
+.app-shell {
+  height: 100vh;
+  display: grid;
+  grid-template-rows: 46px minmax(0, 1fr) 26px;
+  background: #0d1017;
+}
+
+.topbar {
+  display: grid;
+  grid-template-columns: 190px 1fr auto;
+  align-items: center;
+  border-bottom: 1px solid #252a35;
+  background: #151922;
+  padding: 0 8px 0 12px;
+}
+.brand { display: flex; align-items: center; gap: 8px; letter-spacing: .12em; font-size: 13px; }
+.brand-mark {
+  width: 24px; height: 24px; display: grid; place-items: center;
+  border-radius: 7px; background: #19d3f0; color: #081018; font-size: 15px;
+  box-shadow: 0 0 18px #19d3f044;
+}
+.menu { display: flex; align-items: center; }
+.menu button, .mode-tabs button, .bottom-tabs button {
+  border: 0; background: transparent; color: #9ea8ba; padding: 8px 10px;
+}
+.menu button:hover { color: #fff; background: #202632; }
+.top-actions { display: flex; align-items: center; gap: 6px; }
+.icon-button, .play-button {
+  height: 30px; border: 1px solid #303746; border-radius: 6px; background: #202631;
+}
+.icon-button { width: 34px; }
+.icon-button:disabled { opacity: .35; cursor: default; }
+.play-button { border-color: #7dd3fc55; padding: 0 14px; color: #eaffff; background: #183642; }
+
+.workspace {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 210px minmax(420px, 1fr) 250px;
+}
+.panel, .center-column { min-height: 0; background: #11141b; }
+.panel { border-right: 1px solid #252a35; }
+.inspector { border-right: 0; border-left: 1px solid #252a35; }
+.panel-heading {
+  height: 34px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 10px; border-bottom: 1px solid #252a35; color: #aeb8c7;
+  font-size: 12px; font-weight: 700;
+}
+.panel-heading button { border: 0; background: transparent; color: #8792a3; }
+.scene-label { padding: 9px 10px 7px; color: #7e8898; font-size: 12px; }
+.object-list { display: grid; }
+.object-row {
+  height: 31px; border: 0; border-left: 2px solid transparent; background: transparent;
+  display: flex; align-items: center; gap: 7px; padding: 0 10px 0 18px;
+  color: #bdc6d4; text-align: left; font-size: 12px;
+}
+.object-row:hover { background: #191e28; }
+.object-row.selected { background: #1c2b3d; border-left-color: #19d3f0; color: #fff; }
+.object-icon { width: 16px; text-align: center; color: #19d3f0; font-size: 10px; }
+.object-icon.light { color: #f7e04b; }
+.object-icon.script { color: #f037a5; font-weight: 800; }
+
+.center-column { display: grid; grid-template-rows: 34px minmax(260px, 1fr) 150px; background: #0b0e14; }
+.viewport-toolbar {
+  display: flex; justify-content: space-between; align-items: center;
+  border-bottom: 1px solid #252a35; background: #151922;
+}
+.mode-tabs { height: 100%; display: flex; }
+.mode-tabs button { height: 100%; border-right: 1px solid #252a35; }
+.mode-tabs button.active { color: #dce5ef; background: #1c212b; border-top: 2px solid #19d3f0; }
+.viewport-tools { display: flex; gap: 2px; padding-right: 8px; }
+.viewport-tools button { width: 28px; height: 28px; border: 0; background: transparent; color: #8792a3; }
+
+.viewport { position: relative; min-height: 0; overflow: hidden; background: #10162a; }
+.game-viewport { position: absolute; inset: 0; }
+.game-viewport canvas { display: block; width: 100%; height: 100%; }
+.game-screen {
+  position: absolute; inset: 0; z-index: 4; display: grid;
+  place-content: center; justify-items: center; text-align: center;
+  background: linear-gradient(180deg, #080b12d9, #080b12a8);
+  backdrop-filter: blur(3px);
+}
+.game-screen h1 {
+  margin: 8px 0 12px; color: #f7e04b; font-size: clamp(44px, 7vw, 82px);
+  line-height: .82; letter-spacing: -.06em; text-transform: uppercase;
+  text-shadow: 0 7px 0 #c74c55, 0 12px 28px #000;
+}
+.game-screen p { margin: 0 0 22px; color: #b9c8d9; }
+.screen-kicker { color: #19d3f0; font-size: 11px; font-weight: 900; letter-spacing: .22em; text-transform: uppercase; }
+.game-screen button {
+  border: 0; border-radius: 7px; padding: 11px 18px; background: #19d3f0;
+  color: #071119; font-weight: 900; text-transform: uppercase;
+  box-shadow: 0 8px 24px #19d3f033;
+}
+.pause-screen { gap: 10px; }
+.pause-screen h1 { font-size: 64px; text-shadow: 0 6px 0 #253057; }
+.pause-screen button { width: 180px; }
+.pause-screen button.secondary { background: #253057; color: #dfe7f3; box-shadow: none; }
+.game-hud {
+  position: absolute; z-index: 3; top: 14px; left: 14px; right: 14px;
+  display: flex; justify-content: space-between; pointer-events: none;
+}
+.game-hud div {
+  min-width: 116px; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; border: 1px solid #33415f; border-radius: 8px; background: #11182acb;
+  padding: 8px 10px; backdrop-filter: blur(5px);
+}
+.game-hud span { color: #95a4bb; font-size: 10px; text-transform: uppercase; letter-spacing: .12em; }
+.game-hud strong { color: #f7e04b; font-size: 16px; }
+
+.bottom-panel { border-top: 1px solid #252a35; min-height: 0; background: #11141b; }
+.bottom-tabs { height: 32px; display: flex; border-bottom: 1px solid #252a35; }
+.bottom-tabs button { height: 32px; font-size: 12px; border-right: 1px solid #252a35; }
+.bottom-tabs button.active { color: #e2e8f1; background: #1a1f29; border-top: 2px solid #19d3f0; }
+.assets-grid { display: flex; align-items: flex-start; gap: 14px; padding: 12px; }
+.asset-folder, .asset-card {
+  width: 82px; height: 72px; display: grid; place-items: center;
+  border: 1px solid #252b38; border-radius: 6px; background: #171b24; color: #aeb8c7;
+  font-size: 11px;
+}
+.asset-card span { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 5px; background: #f037a5; color: white; font-weight: 900; }
+.asset-card b { font-size: 10px; }
+.console-lines { height: 118px; overflow: auto; padding: 8px 12px; color: #94a4ba; font: 11px/1.7 ui-monospace, monospace; }
+
+.inspector-name {
+  height: 48px; display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-bottom: 1px solid #252a35;
+}
+.enabled-dot { width: 10px; height: 10px; border-radius: 50%; background: #53d69a; box-shadow: 0 0 8px #53d69a55; }
+.inspector-name input { width: 100%; border: 0; background: transparent; color: #edf3fa; font-size: 12px; }
+.inspector-section { border-bottom: 1px solid #252a35; padding: 8px 10px 12px; }
+.inspector-section h3 { display: flex; justify-content: space-between; margin: 0 0 9px; color: #bac4d2; font-size: 12px; }
+.vector-row { display: grid; grid-template-columns: 15px 1fr 15px 1fr 15px 1fr; align-items: center; gap: 4px; }
+.vector-row b { color: #7f8a9b; font-size: 10px; }
+.vector-row input { width: 100%; min-width: 0; border: 1px solid #303746; border-radius: 4px; background: #0d1016; color: #bac4d2; padding: 5px; font-size: 11px; }
+.inspector-section label { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; color: #9da8b7; font-size: 11px; }
+.script-editor {
+  width: 100%; height: 104px; resize: vertical; border: 1px solid #303746; border-radius: 5px;
+  background: #0b0e14; color: #b9c8da; padding: 8px; font: 11px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.statusbar {
+  display: flex; align-items: center; justify-content: space-between;
+  border-top: 1px solid #252a35; background: #151922; color: #8792a3;
+  padding: 0 10px; font-size: 10px;
+}
+.status-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #53d69a; }
+.statusbar button { border: 0; background: transparent; color: #19d3f0; font-size: 10px; }
+
+@media (max-height: 720px) {
+  .center-column { grid-template-rows: 34px minmax(240px, 1fr) 110px; }
+  .bottom-panel { height: 110px; }
+  .console-lines { height: 78px; }
+}
