@@ -5,7 +5,7 @@ import LocalAiAssistant from './components/LocalAiAssistant'
 import ProjectHub from './components/ProjectHub'
 import PublishedGame from './components/PublishedGame'
 import type { AiEdit } from './lib/ai-edits'
-import { downloadStandaloneGame } from './lib/export'
+import { downloadElectronProject, downloadStandaloneGame } from './lib/export'
 import { blankGameCode, createGameScriptDocument, createSandboxedGameDocument } from './lib/game-code'
 import { compileGameSource, compileScriptFiles, starterSource } from './lib/language-compiler'
 import { createObjectScriptWorker, createPlayerScriptWorker } from './lib/script-runtime'
@@ -701,7 +701,7 @@ export default function App() {
     addLine(`Duplicated ${selected.name}`)
   }
 
-  const exportGame = async () => {
+  const exportGame = async (format: 'html5' | 'electron' = 'html5') => {
     let snapshot: string | null
     try {
       snapshot = await buildCurrentGameSnapshot()
@@ -729,8 +729,13 @@ export default function App() {
       ...(snapshot !== null ? { gameCode: snapshot } : {}),
     }
     try {
-      await downloadStandaloneGame(project)
-      addLine('Standalone HTML5 export downloaded')
+      if (format === 'electron') {
+        await downloadElectronProject(project)
+        addLine('Electron project export downloaded')
+      } else {
+        await downloadStandaloneGame(project)
+        addLine('Standalone HTML5 export downloaded')
+      }
     } catch (error) {
       addLine(error instanceof Error ? `Game export failed: ${error.message}` : 'Game export failed')
     }
@@ -1276,6 +1281,7 @@ export default function App() {
                 </label>
                 <button onClick={() => projectInputRef.current?.click()}>Import project JSON</button>
                 <button onClick={exportProjectFile}>Export project JSON</button>
+                <button onClick={() => { void exportGame('electron'); setMenuOpen(null) }}>Export Electron app</button>
               </>
             )}
             {menuOpen === 'Edit' && (
@@ -1745,7 +1751,7 @@ export default function App() {
 
       <footer className="statusbar">
         <div><span className="status-dot" /> WebGL2 ready · Rapier WASM ready · {cloudStatus}</div>
-        <div>{projectName} · {projectDimension} · {viewMode === 'Code' ? 'Code game' : 'Scene project'} · <button onClick={exportGame}>Export HTML5</button></div>
+        <div>{projectName} · {projectDimension} · {viewMode === 'Code' ? 'Code game' : 'Scene project'} · <button onClick={() => void exportGame()}>Export HTML5</button></div>
       </footer>
     </div>
   )

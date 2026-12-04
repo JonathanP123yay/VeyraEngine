@@ -42,6 +42,11 @@ to run at `/engine/`, including `veyra.prattipati.org/engine/` and
 `lakeside-academy.gitlab.io/engine/`. Deploy the contents of `dist/` at that path
 on either host.
 
+GitLab Pages is configured through `.gitlab-ci.yml`. Push to the repository's
+default branch and GitLab CI will run `npm ci`, build the app, and publish `dist/`.
+The project must have GitLab CI/CD runners enabled. The source project does not
+need a server at runtime; Firebase-backed sign-in and publishing remain optional.
+
 ```powershell
 npm run build
 npm run serve
