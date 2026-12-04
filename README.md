@@ -30,6 +30,26 @@ npm run preview
 
 The production output is written to `dist/`.
 
+## Static deployment
+
+`dist/` is a fully static PWA. It has no Node.js server requirement and can be
+hosted on GitHub Pages, Netlify, Cloudflare Pages, Firebase Hosting, or any static
+web server:
+
+```powershell
+npm run build
+npm run serve
+```
+
+For Firebase Hosting:
+
+```powershell
+firebase deploy --only hosting
+```
+
+The Firebase configuration remains optional; static builds work locally without
+Firebase credentials.
+
 ## Play the demo
 
 Use WASD or the arrow keys to move the cyan Signal Scout. Collect all five yellow
