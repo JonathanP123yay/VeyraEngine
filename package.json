@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.19.3",
+    "@mlc-ai/web-llm": "^0.2.89",
     "firebase": "^13.4.0",
     "jszip": "^3.10.2",
     "react": "^19.2.0",

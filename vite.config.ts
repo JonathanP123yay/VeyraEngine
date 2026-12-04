@@ -22,7 +22,18 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: '/index.html',
-        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        globIgnores: ['**/local-ai-worker-*.js', '**/lib-*.js'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/(?:local-ai-worker|lib)-.*\.js$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'veyra-ai-runtime',
+              expiration: { maxEntries: 4, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
+        ],
       }
     })
   ],

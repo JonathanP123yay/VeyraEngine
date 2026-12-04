@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import GameViewport from './components/GameViewport'
+import LocalAiAssistant from './components/LocalAiAssistant'
+import type { AiEdit } from './lib/ai-edits'
 import { downloadStandaloneGame } from './lib/export'
 import { createPlayerScriptWorker } from './lib/script-runtime'
 import { listLocalProjects, loadProject, saveProject } from './lib/storage'
@@ -67,6 +69,7 @@ export default function App() {
   const [goalCount, setGoalCount] = useState(5)
   const [duration, setDuration] = useState(45)
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState<'File' | 'Edit' | 'View' | 'Tools' | null>(null)
   const [viewMode, setViewMode] = useState<'Scene' | 'Game'>('Scene')
   const [activeTool, setActiveTool] = useState<'Move' | 'Rotate' | 'Scale'>('Move')
@@ -189,6 +192,127 @@ export default function App() {
   const updateObject = useCallback((id: string, patch: Partial<Pick<SceneObject, 'position' | 'rotation' | 'scale'>>) => {
     setObjects((current) => current.map((object) => object.id === id ? { ...object, ...patch } : object))
   }, [])
+  const applyAiEdits = useCallback(async (edits: AiEdit[]) => {
+    if (editorMode !== 'edit') throw new Error('Stop Play mode before applying AI edits.')
+
+    let nextObjects = objects.map((object) => ({ ...object }))
+    let nextTitle = gameTitle
+    let nextDuration = duration
+    let nextGoal = goalCount
+    let nextScript = script
+    let scriptChanged = false
+    let collectionCountChanged = false
+    let playerCountChanged = false
+
+    const resolveTarget = (target: string) => {
+      const matches = nextObjects.filter((object) =>
+        object.id === target || object.name.toLocaleLowerCase() === target.toLocaleLowerCase())
+      if (matches.length !== 1) {
+        throw new Error(matches.length ? `Object target "${target}" is ambiguous` : `Object "${target}" was not found`)
+      }
+      return matches[0]
+    }
+
+    for (const edit of edits) {
+      switch (edit.action) {
+        case 'set_game_title':
+          nextTitle = edit.value
+          break
+        case 'set_duration':
+          nextDuration = edit.value
+          break
+        case 'set_goal':
+          nextGoal = edit.value
+          collectionCountChanged = true
+          break
+        case 'add_sprite':
+          nextObjects.push({
+            id: typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `ai-${Date.now()}-${nextObjects.length}`,
+            name: edit.name,
+            kind: 'Sprite',
+            position: edit.position,
+            visible: true,
+            color: edit.color,
+            role: edit.role,
+          })
+          if (edit.role === 'collectible') collectionCountChanged = true
+          if (edit.role === 'player') playerCountChanged = true
+          break
+        case 'move_object':
+          resolveTarget(edit.target).position = edit.position
+          break
+        case 'rename_object':
+          resolveTarget(edit.target).name = edit.value
+          break
+        case 'set_color': {
+          const target = resolveTarget(edit.target)
+          if (target.kind !== 'Sprite') throw new Error(`"${target.name}" is not a sprite`)
+          target.color = edit.value
+          break
+        }
+        case 'set_role': {
+          const target = resolveTarget(edit.target)
+          if (target.kind !== 'Sprite') throw new Error(`"${target.name}" is not a sprite`)
+          if (target.role === 'collectible' || edit.value === 'collectible') collectionCountChanged = true
+          if (target.role === 'player' || edit.value === 'player') playerCountChanged = true
+          target.role = edit.value
+          break
+        }
+        case 'set_visibility': {
+          const target = resolveTarget(edit.target)
+          if (target.role === 'collectible' && target.visible !== edit.value) collectionCountChanged = true
+          target.visible = edit.value
+          break
+        }
+        case 'rotate_object':
+          resolveTarget(edit.target).rotation = edit.rotation
+          break
+        case 'scale_object':
+          resolveTarget(edit.target).scale = edit.scale
+          break
+        case 'delete_object': {
+          const target = resolveTarget(edit.target)
+          if (target.role === 'collectible') collectionCountChanged = true
+          if (target.role === 'player') playerCountChanged = true
+          nextObjects = nextObjects.filter((object) => object.id !== target.id)
+          break
+        }
+        case 'set_player_script':
+          nextScript = edit.value
+          scriptChanged = true
+          break
+      }
+    }
+
+    const players = nextObjects.filter((object) => object.kind === 'Sprite' && object.role === 'player')
+    if (playerCountChanged && (players.length > 1 || objects.some((object) => object.role === 'player') && !players.length)) {
+      throw new Error('The game must keep exactly one player sprite after these edits.')
+    }
+    const collectibleCount = nextObjects.filter((object) =>
+      object.kind === 'Sprite' && object.role === 'collectible' && object.visible).length
+    if (collectionCountChanged && nextGoal > collectibleCount) {
+      throw new Error(`The goal is ${nextGoal}, but the edited scene has only ${collectibleCount} visible collectibles.`)
+    }
+
+    if (scriptChanged) {
+      const worker = await createPlayerScriptWorker(nextScript)
+      worker.terminate()
+    }
+
+    setObjects(nextObjects)
+    setGameTitle(nextTitle)
+    setDuration(nextDuration)
+    setGoalCount(nextGoal)
+    if (scriptChanged) {
+      setScript(nextScript)
+      setCompiledScript(nextScript)
+      setScriptStatus('AI changes compiled successfully')
+    }
+    if (!nextObjects.some((object) => object.id === selectedId)) {
+      setSelectedId(players[0]?.id ?? nextObjects[0]?.id ?? '')
+    }
+    addLine(`Applied ${edits.length} AI edit${edits.length === 1 ? '' : 's'}`)
+  }, [addLine, duration, editorMode, gameTitle, goalCount, objects, script, selectedId])
 
   const createObject = (kind: SceneObject['kind'] = 'Empty', role?: SceneObject['role']) => {
     const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -415,6 +539,7 @@ export default function App() {
       } else if (event.key === 'Escape') {
         setMenuOpen(null)
         setCreateMenuOpen(false)
+        setAiOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -484,6 +609,7 @@ export default function App() {
               {firebaseUserId ? 'Cloud ✓' : 'Cloud'}
             </button>
           ) : null}
+          <button className="ai-button" onClick={() => { setMenuOpen(null); setAiOpen(true) }}>AI Helper</button>
         </div>
       </header>
 
@@ -720,6 +846,22 @@ export default function App() {
           )}
         </aside>
       </main>
+
+      {aiOpen && (
+        <div className="ai-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setAiOpen(false)
+        }}>
+          <LocalAiAssistant
+            title={gameTitle}
+            duration={duration}
+            goalCount={goalCount}
+            objects={objects}
+            script={script}
+            onApply={applyAiEdits}
+            onClose={() => setAiOpen(false)}
+          />
+        </div>
+      )}
 
       <footer className="statusbar">
             <div><span className="status-dot" /> WebGL2 ready · Rapier WASM ready · {cloudStatus}</div>

@@ -16,10 +16,25 @@
   positions, collectible colors, timer, and script speed.
 - Updated the README with the authoring workflow and current scripting/export limits.
 
+## Local AI helper
+
+- Added an opt-in SmolLM2 360M WebGPU assistant using WebLLM. The runtime and model
+  load only when requested, run in a worker, and use the browser Cache API rather than
+  sending prompts or project data to a hosted AI service.
+- Added chat-based advice and validated proposals for scene, settings, and player-script
+  edits. All changes require explicit review; edits are applied atomically and invalid
+  goals or scripts are rejected.
+- Added model progress/status, cache detection, unload, and cache removal controls.
+- Excluded the large AI runtime chunks from PWA precaching and cached those chunks on
+  demand, preserving the small initial install while allowing subsequent offline use.
+
 ### Verification
 
 - `npm run build` passed, including TypeScript checks and the static Vite/PWA build.
 - Browser verification confirmed the WebGL/Rapier WASM viewport, script compilation,
   keyboard movement, collection win, timeout loss, and export action.
+- Browser verification confirmed the local model can generate and apply a reviewed
+  title edit; the test also surfaced an unrelated proposed object move, which was
+  reverted before reloading and confirming the sample state was restored.
 - The production bundle still triggers Vite's existing large-chunk warning. Firebase
   live service operations were not tested because no project credentials were supplied.

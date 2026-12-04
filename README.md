@@ -72,6 +72,24 @@ the changes. The supported API is `Input.axis("Horizontal")`,
 Define `update(deltaTime)` and set a numeric `speed` property. TypeScript-only
 syntax, modules, and a general-purpose engine API are not supported yet.
 
+### Local AI helper
+
+Open **AI Helper** and choose **Download and load model** to install the local
+SmolLM2 360M quantized model. Its weights are about 205 MB and require roughly
+580 MB of GPU memory. The browser needs WebGPU and a secure context (HTTPS or
+localhost). Model files are stored in the browser Cache API for reuse; browser
+storage quotas and eviction policies still apply. The app asks the browser to
+preserve site storage when loading the model.
+
+The model and its WebGPU runtime are downloaded from Hugging Face and GitHub on
+first use. Prompts, project context, and generated responses stay in the browser
+and are not sent to an AI service. The helper can answer coding questions and
+propose edits to game settings, sprites, object names/transforms/colors/roles,
+and the player script. It only changes a project after you review and approve
+the proposed actions. Script proposals are checked by the existing isolated
+script compiler before they are applied. This small model is less capable than
+cloud coding assistants and may need a more specific prompt.
+
 ## Export
 
 Choose **Export HTML5** in the status bar to download a ZIP containing the
