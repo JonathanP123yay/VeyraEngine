@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
-import type { RunState } from '../types'
+import type { RunState, SceneObject } from '../types'
 
 type Props = {
   runState: RunState
@@ -9,9 +9,12 @@ type Props = {
   onTime: (time: number) => void
   onEnd: (state: 'Won' | 'Lost') => void
   restartKey: number
+  objects: SceneObject[]
+  duration: number
+  goalCount: number
 }
 
-export default function GameViewport({ runState, onCollect, onTime, onEnd, restartKey }: Props) {
+export default function GameViewport({ runState, onCollect, onTime, onEnd, restartKey, objects, duration, goalCount }: Props) {
   const mountRef = useRef<HTMLDivElement>(null)
   const stateRef = useRef(runState)
 
@@ -64,36 +67,41 @@ export default function GameViewport({ runState, onCollect, onTime, onEnd, resta
       floorMesh.position.set(0, -4.1, 0)
       scene.add(floorMesh)
 
+      const playerObject = objects.find((object) => object.role === 'player' && object.visible) ??
+        objects.find((object) => object.kind === 'Sprite' && object.visible)
+      const playerStart = playerObject?.position ?? [0, 0, 0]
       const playerMesh = new THREE.Mesh(
         new THREE.BoxGeometry(0.9, 0.9, 0.9),
-        new THREE.MeshStandardMaterial({ color: '#19d3f0', roughness: 0.35, metalness: 0.08 }),
+        new THREE.MeshStandardMaterial({ color: playerObject?.color ?? '#19d3f0', roughness: 0.35, metalness: 0.08 }),
       )
       scene.add(playerMesh)
       const player = world.createRigidBody(
         RAPIER.RigidBodyDesc.dynamic()
-          .setTranslation(0, 0, 0)
+          .setTranslation(playerStart[0], playerStart[1], playerStart[2])
           .setLinearDamping(0.9),
       )
       world.createCollider(RAPIER.ColliderDesc.cuboid(0.45, 0.45, 0.45).setRestitution(0.15), player)
       playerBody = player
 
-      const crystalPositions = [
-        [-5.8, 1.6], [-3.2, -1.8], [0.4, 2.4], [3.7, -1.2], [6.0, 1.8],
-      ]
+      const collectibleObjects = objects
+        .filter((object) => object.kind === 'Sprite' && object.role === 'collectible' && object.visible)
+        .slice(0, Math.max(goalCount, 0))
       const crystals: { body: RAPIER.RigidBody; mesh: THREE.Mesh }[] = []
-      for (const [x, y] of crystalPositions) {
-        const crystalBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, 0))
+      for (let index = 0; index < collectibleObjects.length; index += 1) {
+        const object = collectibleObjects[index]
+        const [x, y, z] = object.position
+        const crystalBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z))
         world.createCollider(RAPIER.ColliderDesc.cuboid(0.42, 0.42, 0.42), crystalBody)
         const crystal = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.48, 0),
           new THREE.MeshStandardMaterial({
-            color: '#f7e04b',
+            color: object.color ?? '#f7e04b',
             emissive: '#b79432',
             emissiveIntensity: 0.45,
             roughness: 0.28,
           }),
         )
-        crystal.position.set(x, y, 0)
+        crystal.position.set(x, y, z)
         scene.add(crystal)
         crystals.push({ body: crystalBody, mesh: crystal })
       }
@@ -105,16 +113,16 @@ export default function GameViewport({ runState, onCollect, onTime, onEnd, resta
       window.addEventListener('keyup', keyUp)
 
       let collected = 0
-      let remaining = 45
+      let remaining = duration
       let hudTimer = 0
       let spin = 0
 
       function resetRun() {
         collected = 0
-        remaining = 45
+        remaining = duration
         onCollect(0)
-        onTime(45)
-        playerBody?.setTranslation({ x: 0, y: 0, z: 0 }, true)
+        onTime(duration)
+        playerBody?.setTranslation({ x: playerStart[0], y: playerStart[1], z: playerStart[2] }, true)
         playerBody?.setLinvel({ x: 0, y: 0, z: 0 }, true)
         for (const item of crystals) {
           item.mesh.visible = true
@@ -211,7 +219,7 @@ export default function GameViewport({ runState, onCollect, onTime, onEnd, resta
       }
       world?.free()
     }
-  }, [restartKey, onCollect, onTime, onEnd])
+  }, [restartKey, onCollect, onTime, onEnd, objects, duration, goalCount])
 
   return <div className="game-viewport" ref={mountRef} aria-label="Game viewport" />
 }

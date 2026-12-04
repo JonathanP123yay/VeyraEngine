@@ -4,6 +4,8 @@ export type SceneObject = {
   kind: 'Camera' | 'Sprite' | 'Light' | 'Script' | 'Empty'
   position: [number, number, number]
   visible: boolean
+  color?: string
+  role?: 'player' | 'collectible' | 'decor'
 }
 
 export type EditorMode = 'edit' | 'play' | 'paused'
@@ -16,4 +18,7 @@ export type VeyraProject = {
   script: string
   updatedAt: string
   ownerId?: string
+  title?: string
+  duration?: number
+  goalCount?: number
 }

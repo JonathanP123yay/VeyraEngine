@@ -72,6 +72,16 @@ button { color: inherit; cursor: pointer; }
 }
 .object-row:hover { background: #191e28; }
 .object-row.selected { background: #1c2b3d; border-left-color: #19d3f0; color: #fff; }
+.create-menu {
+  position: relative; z-index: 8; display: grid; grid-template-columns: 1fr 1fr;
+  gap: 4px; margin: 6px 8px; padding: 6px; border: 1px solid #303746;
+  border-radius: 6px; background: #171b24; box-shadow: 0 10px 30px #0008;
+}
+.create-menu button {
+  border: 1px solid #303746; border-radius: 4px; background: #202632;
+  color: #c8d2df; padding: 7px 5px; font-size: 11px;
+}
+.create-menu button:hover { border-color: #19d3f0; color: #fff; }
 .object-icon { width: 16px; text-align: center; color: #19d3f0; font-size: 10px; }
 .object-icon.light { color: #f7e04b; }
 .object-icon.script { color: #f037a5; font-weight: 800; }
@@ -150,6 +160,11 @@ button { color: inherit; cursor: pointer; }
 .vector-row b { color: #7f8a9b; font-size: 10px; }
 .vector-row input { width: 100%; min-width: 0; border: 1px solid #303746; border-radius: 4px; background: #0d1016; color: #bac4d2; padding: 5px; font-size: 11px; }
 .inspector-section label { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; color: #9da8b7; font-size: 11px; }
+.project-settings label { gap: 8px; }
+.project-settings label input {
+  min-width: 0; width: 112px; border: 1px solid #303746; border-radius: 4px;
+  background: #0d1016; color: #dfe7f3; padding: 5px;
+}
 .script-editor {
   width: 100%; height: 104px; resize: vertical; border: 1px solid #303746; border-radius: 5px;
   background: #0b0e14; color: #b9c8da; padding: 8px; font: 11px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;

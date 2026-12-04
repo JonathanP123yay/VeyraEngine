@@ -13,9 +13,14 @@ import {
 
 const initialObjects: SceneObject[] = [
   { id: 'camera', name: 'Main Camera', kind: 'Camera', position: [0, 2, 16], visible: true },
-  { id: 'player', name: 'Signal Scout', kind: 'Sprite', position: [0, 0, 0], visible: true },
+  { id: 'player', name: 'Signal Scout', kind: 'Sprite', position: [0, 0, 0], visible: true, color: '#19d3f0', role: 'player' },
   { id: 'light', name: 'Sun Light', kind: 'Light', position: [-4, 8, 8], visible: true },
   { id: 'controller', name: 'Player Controller', kind: 'Script', position: [0, 0, 0], visible: true },
+  { id: 'crystal-1', name: 'Crystal 1', kind: 'Sprite', position: [-5.8, 1.6, 0], visible: true, color: '#f7e04b', role: 'collectible' },
+  { id: 'crystal-2', name: 'Crystal 2', kind: 'Sprite', position: [-3.2, -1.8, 0], visible: true, color: '#f7e04b', role: 'collectible' },
+  { id: 'crystal-3', name: 'Crystal 3', kind: 'Sprite', position: [0.4, 2.4, 0], visible: true, color: '#f7e04b', role: 'collectible' },
+  { id: 'crystal-4', name: 'Crystal 4', kind: 'Sprite', position: [3.7, -1.2, 0], visible: true, color: '#f7e04b', role: 'collectible' },
+  { id: 'crystal-5', name: 'Crystal 5', kind: 'Sprite', position: [6.0, 1.8, 0], visible: true, color: '#f7e04b', role: 'collectible' },
 ]
 
 export default function App() {
@@ -40,6 +45,10 @@ export default function App() {
     'Physics: Rapier WASM',
   ])
   const [projectName, setProjectName] = useState('Signal Scout')
+  const [gameTitle, setGameTitle] = useState('Signal Scout')
+  const [goalCount, setGoalCount] = useState(5)
+  const [duration, setDuration] = useState(45)
+  const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [firebaseUserId, setFirebaseUserId] = useState<string | null>(null)
   const [cloudStatus, setCloudStatus] = useState(isFirebaseConfigured() ? 'Not signed in' : 'Local only')
@@ -51,6 +60,10 @@ export default function App() {
       if (project) {
         setProjectName(project.name)
         setObjects(project.objects ?? initialObjects)
+        setGameTitle(project.title ?? project.name)
+        setDuration(project.duration ?? 45)
+        setGoalCount(project.goalCount ?? 5)
+        setScript(project.script ?? script)
       }
     })
   }, [])
@@ -75,16 +88,19 @@ export default function App() {
       script,
       updatedAt: new Date().toISOString(),
       ownerId: firebaseUserId ?? undefined,
+      title: gameTitle,
+      duration,
+      goalCount,
     }
     await saveProject(project)
     addLine(firebaseUserId ? 'Project saved locally and to Firebase' : 'Project saved to IndexedDB')
     setTimeout(() => setSaving(false), 350)
-  }, [addLine, firebaseUserId, objects, projectName, script])
+  }, [addLine, firebaseUserId, objects, projectName, script, gameTitle, duration, goalCount])
 
   const startRun = () => {
     setRestartKey((key) => key + 1)
     setCount(0)
-    setTime(45)
+    setTime(duration)
     setRunState('Running')
     setEditorMode('play')
     addLine('Play mode started')
@@ -94,7 +110,7 @@ export default function App() {
     setEditorMode('edit')
     setRunState('Title')
     setCount(0)
-    setTime(45)
+    setTime(duration)
     setRestartKey((key) => key + 1)
     addLine('Play mode stopped')
   }
@@ -122,13 +138,24 @@ export default function App() {
   const collect = useCallback((nextCount: number) => setCount(nextCount), [])
   const updateTime = useCallback((nextTime: number) => setTime(nextTime), [])
 
-  const createObject = () => {
+  const createObject = (kind: SceneObject['kind'] = 'Empty', role?: SceneObject['role']) => {
     const id = `object-${objects.length + 1}`
+    const index = objects.length
     setObjects((current) => [
       ...current,
-      { id, name: 'New Empty', kind: 'Empty', position: [0, 0, 0], visible: true },
+      {
+        id,
+        name: kind === 'Sprite' ? (role === 'player' ? 'Player' : role === 'collectible' ? 'Collectible' : 'Sprite') : `New ${kind}`,
+        kind,
+        position: [((index % 4) - 1.5) * 2, (index % 3 - 1) * 2, 0],
+        visible: true,
+        color: role === 'collectible' ? '#f7e04b' : role === 'player' ? '#19d3f0' : '#7a5cf0',
+        role,
+      },
     ])
     setSelectedId(id)
+    setCreateMenuOpen(false)
+    addLine(`Created ${kind === 'Sprite' ? role ?? 'Sprite' : kind}`)
   }
 
   const removeSelected = () => {
@@ -145,6 +172,9 @@ export default function App() {
       script,
       updatedAt: new Date().toISOString(),
       ownerId: firebaseUserId ?? undefined,
+      title: gameTitle,
+      duration,
+      goalCount,
     }
     await downloadStandaloneGame(project)
     addLine('Standalone HTML5 export downloaded')
@@ -170,11 +200,39 @@ export default function App() {
     }
   }
 
+  const newProject = () => {
+    setProjectName('Untitled Game')
+    setGameTitle('Untitled Game')
+    setObjects([
+      { id: 'camera', name: 'Main Camera', kind: 'Camera', position: [0, 2, 16], visible: true },
+      { id: 'player', name: 'Player', kind: 'Sprite', position: [0, 0, 0], visible: true, color: '#19d3f0', role: 'player' },
+    ])
+    setSelectedId('player')
+    setDuration(45)
+    setGoalCount(5)
+    setScript(`class Player extends Script {
+  speed = 7;
+
+  update(deltaTime) {
+    this.move(Input.axis("Horizontal"), deltaTime);
+  }
+}`)
+    stopRun()
+    addLine('Created a new blank project')
+  }
+
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="brand"><span className="brand-mark">V</span><strong>VEYRA</strong></div>
-        <nav className="menu"><button>File</button><button>Edit</button><button>View</button><button>GameObject</button><button>Assets</button><button>Tools</button></nav>
+        <nav className="menu">
+          <button onClick={newProject}>File</button>
+          <button>Edit</button>
+          <button>View</button>
+          <button onClick={() => setCreateMenuOpen((open) => !open)}>GameObject</button>
+          <button>Assets</button>
+          <button>Tools</button>
+        </nav>
         <div className="top-actions">
           <button className="icon-button" title="Pause" onClick={togglePause} disabled={editorMode === 'edit'}>
             {editorMode === 'paused' ? '▶' : 'Ⅱ'}
@@ -197,7 +255,20 @@ export default function App() {
 
       <main className="workspace">
         <aside className="panel hierarchy">
-          <div className="panel-heading"><span>Hierarchy</span><button onClick={createObject}>+</button></div>
+          <div className="panel-heading">
+            <span>Hierarchy</span>
+            <button onClick={() => setCreateMenuOpen((open) => !open)}>+</button>
+          </div>
+          {createMenuOpen && (
+            <div className="create-menu">
+              <button onClick={() => createObject('Sprite', 'player')}>Player</button>
+              <button onClick={() => createObject('Sprite', 'collectible')}>Collectible</button>
+              <button onClick={() => createObject('Sprite', 'decor')}>Sprite</button>
+              <button onClick={() => createObject('Camera')}>Camera</button>
+              <button onClick={() => createObject('Light')}>Light</button>
+              <button onClick={() => createObject('Empty')}>Empty</button>
+            </div>
+          )}
           <div className="scene-label">▾  Scene</div>
           <div className="object-list">
             {objects.map((object) => (
@@ -225,13 +296,16 @@ export default function App() {
               onTime={updateTime}
               onEnd={endRun}
               restartKey={restartKey}
+              objects={objects}
+              duration={duration}
+              goalCount={goalCount}
             />
 
             {runState === 'Title' && (
               <div className="game-screen title-screen">
                 <div className="screen-kicker">Veyra Play Mode</div>
-                <h1>Signal<br />Scout</h1>
-                <p>Collect 5 signal crystals before time runs out.</p>
+                <h1>{gameTitle}</h1>
+                <p>Collect {goalCount} objects before time runs out.</p>
                 <button onClick={startRun}>Start run</button>
               </div>
             )}
@@ -239,7 +313,7 @@ export default function App() {
               <div className="game-screen end-screen">
                 <div className="screen-kicker">{runState === 'Won' ? 'Mission complete' : 'Mission failed'}</div>
                 <h1>{runState === 'Won' ? 'Signal Restored' : 'Signal Lost'}</h1>
-                <p>{count} / 5 crystals · {Math.max(0, time).toFixed(1)} seconds remaining</p>
+                <p>{count} / {goalCount} objects · {Math.max(0, time).toFixed(1)} seconds remaining</p>
                 <button onClick={startRun}>Restart</button>
               </div>
             )}
@@ -253,7 +327,7 @@ export default function App() {
             )}
             {runState === 'Running' && (
               <div className="game-hud">
-                <div><span>Crystals</span><strong>{count} / 5</strong></div>
+                <div><span>Objects</span><strong>{count} / {goalCount}</strong></div>
                 <div><span>Time</span><strong>{Math.max(0, time).toFixed(1)}</strong></div>
               </div>
             )}
@@ -299,6 +373,12 @@ export default function App() {
 
         <aside className="panel inspector">
           <div className="panel-heading"><span>Inspector</span><button onClick={removeSelected}>⋮</button></div>
+          <section className="inspector-section project-settings">
+            <h3>Game Settings <span>⌃</span></h3>
+            <label>Title <input value={gameTitle} onChange={(event) => setGameTitle(event.target.value)} /></label>
+            <label>Duration <input type="number" min="5" max="600" value={duration} onChange={(event) => setDuration(Math.max(5, Number(event.target.value) || 5))} /></label>
+            <label>Goal <input type="number" min="1" max="100" value={goalCount} onChange={(event) => setGoalCount(Math.max(1, Number(event.target.value) || 1))} /></label>
+          </section>
           {selected && (
             <>
               <div className="inspector-name">
@@ -307,7 +387,27 @@ export default function App() {
               </div>
               <section className="inspector-section">
                 <h3>Transform <span>⌃</span></h3>
-                <div className="vector-row"><b>X</b><input type="number" value={selected.position[0]} readOnly /><b>Y</b><input type="number" value={selected.position[1]} readOnly /><b>Z</b><input type="number" value={selected.position[2]} readOnly /></div>
+                <div className="vector-row">
+                  {(['X', 'Y', 'Z'] as const).map((axis, axisIndex) => (
+                    [
+                      <b key={`axis-${axis}`}>{axis}</b>,
+                      <input
+                        key={`value-${axis}`}
+                        type="number"
+                        value={selected.position[axisIndex]}
+                        onChange={(event) => {
+                          const value = Number(event.target.value) || 0
+                          setObjects((current) => current.map((object) => {
+                            if (object.id !== selected.id) return object
+                            const position: [number, number, number] = [...object.position]
+                            position[axisIndex] = value
+                            return { ...object, position }
+                          }))
+                        }}
+                      />,
+                    ]
+                  ))}
+                </div>
               </section>
               <section className="inspector-section">
                 <h3>{selected.kind === 'Script' ? 'Script Component' : 'Renderer'} <span>⌃</span></h3>
@@ -315,7 +415,7 @@ export default function App() {
                   <textarea className="script-editor" value={script} onChange={(event) => setScript(event.target.value)} spellCheck={false} />
                 ) : (
                   <>
-                    <label>Color <input type="color" value="#19d3f0" readOnly /></label>
+                    <label>Color <input type="color" value={selected.color ?? '#19d3f0'} onChange={(event) => setObjects((current) => current.map((object) => object.id === selected.id ? { ...object, color: event.target.value } : object))} /></label>
                     <label>Visible <input type="checkbox" checked={selected.visible} onChange={(event) => setObjects((current) => current.map((object) => object.id === selected.id ? { ...object, visible: event.target.checked } : object))} /></label>
                   </>
                 )}
