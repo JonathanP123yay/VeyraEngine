@@ -36,14 +36,21 @@ The production output is written to `dist/`.
 
 ## Static deployment
 
-`dist/` is a fully static PWA. It has no Node.js server requirement and can be
-hosted on GitHub Pages, Netlify, Cloudflare Pages, Firebase Hosting, or any static
-web server:
+`dist/` is a fully static PWA. Its relative asset and service-worker URLs allow it
+to run at `/engine/`, including `veyra.prattipati.org/engine/` and
+`lakeside-academy.gitlab.io/engine/`. Deploy the contents of `dist/` at that path
+on either host.
 
 ```powershell
 npm run build
 npm run serve
 ```
+
+For a local production preview, open `http://localhost:4173/`.
+Vite development mode remains available at the root URL.
+
+For Firebase Authentication, add `veyra.prattipati.org` and
+`lakeside-academy.gitlab.io` to Authentication > Settings > Authorized domains.
 
 For Firebase Hosting:
 

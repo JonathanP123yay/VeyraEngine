@@ -40,6 +40,7 @@ const starterJavaScriptSource = `export function update(game, deltaTime) {
   game.clear("#10162a");
   game.text("Edit src/main.js to start making your game", 24, 40, "#ffffff");
 }`
+const logoUrl = `${import.meta.env.BASE_URL}veyra-logo.png`
 
 function normalizeSceneObjects(objects: SceneObject[]): SceneObject[] {
   const sprites = objects.filter((object) => object.kind === 'Sprite')
@@ -1108,7 +1109,7 @@ export default function App() {
         <div className="brand-group">
           <a className="back-link" href="../index.html" aria-label="Back to main site" title="Back to main site">← Back</a>
           <button className="back-link hub-link" onClick={goToHub}>Projects</button>
-          <div className="brand"><img className="brand-mark" src="./veyra-logo.png" alt="" /><strong>VEYRA</strong></div>
+          <div className="brand"><img className="brand-mark" src={logoUrl} alt="" /><strong>VEYRA</strong></div>
         </div>
         <nav className="menu">
           <button onClick={() => setMenuOpen(menuOpen === 'File' ? null : 'File')}>File</button>

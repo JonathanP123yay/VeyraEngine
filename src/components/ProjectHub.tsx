@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import type { ProjectDimension, VeyraProject } from '../types'
 
+const logoUrl = `${import.meta.env.BASE_URL}veyra-logo.png`
+
 type Props = {
   localProjects: VeyraProject[]
   cloudProjects: VeyraProject[]
@@ -63,7 +65,7 @@ export default function ProjectHub({
     <main className="hub-page">
       <header className="hub-header">
         <a className="back-link" href="../index.html">← Back</a>
-        <div className="brand"><img className="brand-mark" src="./veyra-logo.png" alt="" /><strong>VEYRA</strong></div>
+        <div className="brand"><img className="brand-mark" src={logoUrl} alt="" /><strong>VEYRA</strong></div>
         {firebaseConfigured && (
           <button className="cloud-button" onClick={firebaseUser ? onSignOut : () => document.getElementById('firebase-account-email')?.focus()}>
             {firebaseUser ? 'Sign out' : 'Firebase account'}

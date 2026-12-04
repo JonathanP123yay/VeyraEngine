@@ -16,12 +16,14 @@ export default defineConfig({
         theme_color: '#11131a',
         background_color: '#11131a',
         display: 'standalone',
+        start_url: './',
+        scope: './',
         icons: [
           { src: './veyra-logo.png', sizes: '151x154', type: 'image/png', purpose: 'any' }
         ]
       },
       workbox: {
-        navigateFallback: '/index.html',
+        navigateFallback: './index.html',
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globIgnores: ['**/local-ai-worker-*.js', '**/lib-*.js', '**/typescript-*.js'],
         runtimeCaching: [
