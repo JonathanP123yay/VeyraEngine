@@ -4,14 +4,17 @@ import type { SceneObject } from '../types'
 import { describeAiEdit, parseAiProposal, type AiEdit, type AiProposal } from '../lib/ai-edits'
 import {
   clearLocalModelCache,
+  DEFAULT_LOCAL_AI_MODEL_ID,
+  getLoadedLocalAiModelId,
+  getLocalAiModel,
   generateLocalResponse,
-  isLocalAiLoaded,
   isLocalModelCached,
   loadLocalAi,
-  LOCAL_AI_MODEL_ID,
-  LOCAL_AI_MODEL_SIZE,
+  LOCAL_AI_MODELS,
   supportsLocalAi,
+  recommendLocalAiModel,
   unloadLocalAi,
+  type LocalAiModelId,
 } from '../lib/local-ai'
 
 type Props = {
@@ -59,6 +62,9 @@ export default function LocalAiAssistant({
   title, duration, goalCount, objects, script, onApply, onClose,
 }: Props) {
   const [modelState, setModelState] = useState<ModelState>('checking')
+  const [selectedModelId, setSelectedModelId] = useState<LocalAiModelId>(DEFAULT_LOCAL_AI_MODEL_ID)
+  const [recommendedModelId, setRecommendedModelId] = useState<LocalAiModelId>(DEFAULT_LOCAL_AI_MODEL_ID)
+  const [recommendationText, setRecommendationText] = useState('')
   const [modelError, setModelError] = useState('')
   const [progressText, setProgressText] = useState('')
   const [progress, setProgress] = useState(0)
@@ -69,6 +75,7 @@ export default function LocalAiAssistant({
   const [pendingProposal, setPendingProposal] = useState<AiProposal | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const selectedModel = getLocalAiModel(selectedModelId) ?? LOCAL_AI_MODELS[0]
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
 
@@ -78,22 +85,31 @@ export default function LocalAiAssistant({
       setModelState('unsupported')
       return
     }
-    if (isLocalAiLoaded()) {
+    const loadedModelId = getLoadedLocalAiModelId()
+    if (loadedModelId) {
+      setSelectedModelId(loadedModelId)
+      setRecommendedModelId(loadedModelId)
+      setRecommendationText('The previously loaded model is ready.')
       setModelState('ready')
       return
     }
 
     Promise.all([
-      isLocalModelCached(),
+      recommendLocalAiModel(),
       navigator.storage?.estimate(),
-    ]).then(([cached, estimate]) => {
+    ]).then(async ([recommendation, estimate]) => {
       if (!active) return
-      setModelState(cached ? 'cached' : 'not-cached')
+      setSelectedModelId(recommendation.modelId)
+      setRecommendedModelId(recommendation.modelId)
+      setRecommendationText(recommendation.description)
       if (estimate?.quota) {
         const used = Math.round((estimate.usage ?? 0) / 1024 / 1024)
         const quota = Math.round(estimate.quota / 1024 / 1024)
         setStorageText(`Browser storage: ${used} MB used of ${quota} MB available`)
       }
+      const cached = await isLocalModelCached(recommendation.modelId)
+      if (!active) return
+      setModelState(cached ? 'cached' : 'not-cached')
     }).catch((reason: unknown) => {
       if (!active) return
       setModelState('error')
@@ -116,7 +132,7 @@ export default function LocalAiAssistant({
       const persistRequest = navigator.storage?.persist?.()
       const persistentStorage = persistRequest ? await persistRequest.catch(() => false) : false
       if (!persistentStorage) setStorageText('Browser storage may evict cached model files.')
-      await loadLocalAi((report) => {
+      await loadLocalAi(selectedModelId, (report) => {
         setProgress(report.progress)
         setProgressText(report.text)
       })
@@ -143,12 +159,32 @@ export default function LocalAiAssistant({
   const deleteModel = async () => {
     setModelError('')
     try {
-      await clearLocalModelCache()
+      await clearLocalModelCache(selectedModelId)
       setModelState('not-cached')
       setDeleteConfirm(false)
       setProgressText('Downloaded model files removed from this site’s browser cache.')
     } catch (reason) {
       setModelError(errorText(reason, 'Could not remove the cached model'))
+    }
+  }
+
+  const selectModel = async (modelId: string) => {
+    const model = getLocalAiModel(modelId)
+    if (!model) {
+      setModelState('error')
+      setModelError('The selected local model is not supported.')
+      return
+    }
+
+    setSelectedModelId(model.id)
+    setModelState('checking')
+    setModelError('')
+    try {
+      const cached = await isLocalModelCached(model.id)
+      setModelState(cached ? 'cached' : 'not-cached')
+    } catch (reason) {
+      setModelState('error')
+      setModelError(errorText(reason, 'Could not check the model cache'))
     }
   }
 
@@ -225,29 +261,50 @@ export default function LocalAiAssistant({
       <header className="ai-header">
         <div>
           <strong>Veyra AI Helper</strong>
-          <span>On-device · {LOCAL_AI_MODEL_ID}</span>
+          <span>On-device · {selectedModel.parameters} {selectedModel.name}</span>
         </div>
         <button className="ai-close" onClick={onClose} aria-label="Close AI helper">×</button>
       </header>
 
       <div className="ai-model-card">
+        <label className="ai-model-select">
+          Model
+          <select
+            value={selectedModelId}
+            onChange={(event) => void selectModel(event.target.value)}
+            disabled={['checking', 'loading', 'ready', 'unsupported'].includes(modelState)}
+          >
+            {LOCAL_AI_MODELS.map((model) => (
+              <option key={model.id} value={model.id}>
+                {model.parameters} · {model.name} · {model.vram} VRAM
+              </option>
+            ))}
+          </select>
+        </label>
+        {recommendationText && (
+          <small>
+            {selectedModelId === recommendedModelId
+              ? recommendationText
+              : 'Manual model selection. Exact GPU memory is not exposed by browsers.'}
+          </small>
+        )}
         {modelState === 'checking' && <p>Checking local model cache…</p>}
         {modelState === 'unsupported' && (
           <p className="ai-error">This browser needs WebGPU and a secure context (HTTPS or localhost) to run the local model.</p>
         )}
         {modelState === 'not-cached' && (
           <>
-            <p>Download the {LOCAL_AI_MODEL_SIZE} 360M-parameter model once. The browser caches it for later use; storage may be evicted by the browser.</p>
+            <p>Download the {selectedModel.parameters}-parameter model once. It needs {selectedModel.vram} of GPU memory. The browser caches model files for later use; storage may be evicted.</p>
             <button className="ai-primary" onClick={() => void downloadModel()}>Download and load model</button>
           </>
         )}
         {modelState === 'cached' && (
           <>
-            <p>Model files are cached on this device. Load them into GPU memory when you want to use the assistant.</p>
+            <p>The {selectedModel.parameters} model files are cached on this device. Load them into GPU memory when you want to use the assistant.</p>
             <button className="ai-primary" onClick={() => void downloadModel()}>Load local model</button>
             {deleteConfirm ? (
               <div className="ai-confirm">
-                <span>Remove the cached model files for this site?</span>
+                <span>Remove the cached {selectedModel.parameters} model files for this site?</span>
                 <button onClick={() => void deleteModel()}>Remove</button>
                 <button onClick={() => setDeleteConfirm(false)}>Keep</button>
               </div>
@@ -262,7 +319,7 @@ export default function LocalAiAssistant({
         )}
         {modelState === 'ready' && (
           <>
-            <p className="ai-ready">Local model ready. Your prompts and game context are not sent to an AI service.</p>
+            <p className="ai-ready">Local {selectedModel.parameters} model ready. Your prompts and game context are not sent to an AI service.</p>
             <button className="ai-link" onClick={() => void unloadModel()}>Unload from GPU</button>
           </>
         )}

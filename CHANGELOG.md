@@ -32,9 +32,12 @@
 
 ## Local AI helper
 
-- Added an opt-in SmolLM2 360M WebGPU assistant using WebLLM. The runtime and model
-  load only when requested, run in a worker, and use the browser Cache API rather than
-  sending prompts or project data to a hosted AI service.
+- Defaulted the on-device assistant to Qwen2.5 Instruct 3B, with adapter-based
+  recommendations for Qwen3 4B and 8B on higher-capability GPUs, plus manual model
+  selection. Models use WebLLM's quantized WebGPU builds and per-model browser caching.
+- Kept the assistant opt-in: the runtime and selected model load only when requested,
+  run in a worker, and use the browser Cache API rather than sending prompts or project
+  data to a hosted AI service.
 - Added chat-based advice and validated proposals for scene, settings, and player-script
   edits. All changes require explicit review; edits are applied atomically and invalid
   goals or scripts are rejected.
