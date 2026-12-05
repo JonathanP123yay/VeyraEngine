@@ -58,9 +58,10 @@ export default function GameViewport({
       scene.background = new THREE.Color('#10162a')
       scene.fog = new THREE.Fog('#10162a', 16, 28)
 
+      const initialAspect = mount.clientWidth / Math.max(1, mount.clientHeight)
       const camera: THREE.Camera = dimension === '3D'
-        ? new THREE.PerspectiveCamera(55, mount.clientWidth / Math.max(1, mount.clientHeight), 0.1, 500)
-        : new THREE.OrthographicCamera(-8, 8, 4.5, -4.5, 0.1, 100)
+        ? new THREE.PerspectiveCamera(55, initialAspect, 0.1, 500)
+        : new THREE.OrthographicCamera(-4.5 * initialAspect, 4.5 * initialAspect, 4.5, -4.5, 0.1, 100)
       const cameraTarget = new THREE.Vector3()
       let orbitTheta = 0
       let orbitPhi = 1
@@ -573,15 +574,25 @@ export default function GameViewport({
 
       const resize = () => {
         if (!renderer || !mount) return
-        renderer.setSize(mount.clientWidth, mount.clientHeight)
+        const width = Math.max(1, mount.clientWidth)
+        const height = Math.max(1, mount.clientHeight)
+        const aspect = width / height
+        renderer.setSize(width, height)
         if (camera instanceof THREE.PerspectiveCamera) {
-          camera.aspect = mount.clientWidth / Math.max(1, mount.clientHeight)
+          camera.aspect = aspect
+          camera.updateProjectionMatrix()
+        } else if (camera instanceof THREE.OrthographicCamera) {
+          camera.left = -4.5 * aspect
+          camera.right = 4.5 * aspect
           camera.updateProjectionMatrix()
         }
       }
+      const resizeObserver = new ResizeObserver(resize)
+      resizeObserver.observe(mount)
       window.addEventListener('resize', resize)
 
       ;(mount as HTMLDivElement & { __veyraCleanup?: () => void }).__veyraCleanup = () => {
+        resizeObserver.disconnect()
         window.removeEventListener('resize', resize)
         window.removeEventListener('keydown', keyDown)
         window.removeEventListener('keyup', keyUp)
