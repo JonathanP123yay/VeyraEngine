@@ -55,8 +55,8 @@ export default function GameViewport({
 
       const mount = mountRef.current
       const scene = new THREE.Scene()
-      scene.background = new THREE.Color('#10162a')
-      scene.fog = new THREE.Fog('#10162a', 16, 28)
+      scene.background = null
+      scene.fog = null
 
       const initialAspect = mount.clientWidth / Math.max(1, mount.clientHeight)
       const camera: THREE.Camera = dimension === '3D'
@@ -88,7 +88,8 @@ export default function GameViewport({
         camera.lookAt(0, 0, 0)
       }
 
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' })
+      renderer.setClearColor(0x000000, 0)
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
       renderer.setSize(mount.clientWidth, mount.clientHeight)
       mount.appendChild(renderer.domElement)

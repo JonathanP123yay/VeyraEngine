@@ -15,6 +15,7 @@ export const blankGameCode = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>My Game</title>
+  <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}canvas{display:block;width:100%;height:100%;background:transparent}</style>
 </head>
 <body>
   <canvas id="game"></canvas>
@@ -59,7 +60,7 @@ export function createGameScriptDocument(javascript: string): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Veyra Game</title>
-  <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10162a}canvas{display:block;width:100%;height:100%}</style>
+  <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}canvas{display:block;width:100%;height:100%;background:transparent}</style>
 </head>
 <body>
   <canvas id="game"></canvas>
@@ -124,15 +125,16 @@ export function createGameScriptDocument(javascript: string): string {
 }
 
 export function createSandboxedGameDocument(source: string): string {
+  const transparentGameSurface = '<style data-veyra-transparent-surface>html,body{background:transparent!important}</style>'
   const headOpen = /<head\b[^>]*>/i
   if (headOpen.test(source)) {
-    return source.replace(headOpen, (head) => `${head}${sandboxMeta}${sandboxErrorHandler}`)
+    return source.replace(headOpen, (head) => `${head}${transparentGameSurface}${sandboxMeta}${sandboxErrorHandler}`)
   }
 
   const htmlOpen = /<html\b[^>]*>/i
   if (htmlOpen.test(source)) {
-    return source.replace(htmlOpen, (html) => `${html}<head>${sandboxMeta}${sandboxErrorHandler}</head>`)
+    return source.replace(htmlOpen, (html) => `${html}<head>${transparentGameSurface}${sandboxMeta}${sandboxErrorHandler}</head>`)
   }
 
-  return `<!doctype html><html><head>${sandboxMeta}${sandboxErrorHandler}</head><body>${source}</body></html>`
+  return `<!doctype html><html><head>${transparentGameSurface}${sandboxMeta}${sandboxErrorHandler}</head><body>${source}</body></html>`
 }

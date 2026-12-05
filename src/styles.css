@@ -132,11 +132,14 @@ button { color: inherit; cursor: pointer; }
 .viewport-tools button.active { color: #19d3f0; background: #1c2b3d; border-radius: 4px; }
 .game-viewport canvas { cursor: crosshair; }
 .game-code-workspace {
-  position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  background: #0b0e14;
+  position: absolute; inset: 0; overflow: hidden; background: #0b0e14;
 }
 .game-code-editor, .game-code-preview { min-width: 0; min-height: 0; display: grid; grid-template-rows: 38px minmax(0, 1fr); }
-.game-code-editor { border-right: 1px solid #252a35; }
+.game-code-editor { position: absolute; inset: 0; }
+.game-code-preview {
+  position: absolute; z-index: 2; top: 0; right: 0; bottom: 0; width: 50%;
+  border-left: 1px solid #252a35; background: transparent;
+}
 .game-code-heading {
   display: flex; align-items: center; gap: 10px; padding: 0 10px;
   border-bottom: 1px solid #252a35; background: #151922; font-size: 11px;
@@ -226,7 +229,7 @@ button { color: inherit; cursor: pointer; }
 .code-block-fields .code-block-wide input { flex: 1; min-width: 80px; }
 .code-block-fields input[type="color"] { width: 25px; height: 22px; padding: 1px; border: 1px solid #303746; background: #0b0e14; }
 .blocks-empty { align-self: center; justify-self: center; color: #8190a3; font-size: 11px; }
-.game-code-frame { width: 100%; height: 100%; border: 0; background: #fff; }
+.game-code-frame { width: 100%; height: 100%; border: 0; background: transparent; }
 .game-code-placeholder {
   display: grid; align-content: center; justify-items: center; gap: 10px;
   padding: 24px; color: #8190a3; text-align: center;
@@ -234,7 +237,7 @@ button { color: inherit; cursor: pointer; }
 .game-code-placeholder strong { color: #dce5ef; font-size: 16px; }
 .behavior-help { margin: 0 0 8px; color: #8290a2; font-size: 10px; line-height: 1.45; }
 
-.viewport { position: relative; min-height: 0; overflow: hidden; background: #10162a; }
+.viewport { position: relative; min-height: 0; overflow: hidden; background: transparent; }
 .game-viewport { position: absolute; inset: 0; }
 .game-viewport canvas { display: block; width: 100%; height: 100%; }
 .flight-controls {
@@ -246,8 +249,7 @@ button { color: inherit; cursor: pointer; }
 .game-screen {
   position: absolute; inset: 0; z-index: 4; display: grid;
   place-content: center; justify-items: center; text-align: center;
-  background: linear-gradient(180deg, #080b12d9, #080b12a8);
-  backdrop-filter: blur(3px);
+  background: transparent;
 }
 .game-screen h1 {
   margin: 8px 0 12px; color: #f7e04b; font-size: clamp(44px, 7vw, 82px);
