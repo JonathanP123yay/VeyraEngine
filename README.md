@@ -211,3 +211,5 @@ selecting your project:
 ```powershell
 firebase deploy --only firestore:rules,storage
 ```
+
+Also, this engine is used for stuff in Veyra like admin abuse on wednesdays to add stuff like games to the static homepage. But this can also be used for stuff that aren't games
