@@ -238,6 +238,7 @@ export default function App() {
   const sourceInputRef = useRef<HTMLInputElement>(null)
   const projectInputRef = useRef<HTMLInputElement>(null)
   const spriteInputRef = useRef<HTMLInputElement>(null)
+  const projectReadyRef = useRef(false)
 
   useEffect(() => {
     listLocalProjects()
@@ -465,6 +466,13 @@ export default function App() {
       setSaving(false)
     }
   }, [addLine, blocks, buildCurrentGameSnapshot, entryScriptFileId, firebaseUserId, languageSources, objects, projectName, projectAssets, script, scriptFiles, gameTitle, duration, goalCount, projectId, projectDimension, sourceLanguage])
+
+  useEffect(() => {
+    if (appScreen !== 'editor' || !projectReadyRef.current) return
+    const timeout = window.setTimeout(() => { void save() }, 1200)
+    return () => window.clearTimeout(timeout)
+  }, [appScreen, save, objects, projectName, projectId, projectDimension, gameTitle, duration, goalCount,
+    script, sourceLanguage, languageSources, blocks, scriptFiles, projectAssets, entryScriptFileId])
 
   const startRun = () => {
     const collectibleCount = objects.filter((object) => isRenderableObject(object) && object.role === 'collectible' && object.visible).length
@@ -885,6 +893,7 @@ export default function App() {
   }
 
   const newProject = (dimension: ProjectDimension = '2D') => {
+    projectReadyRef.current = true
     const newId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
       : `project-${Date.now()}`
@@ -934,6 +943,7 @@ export default function App() {
         throw new Error('Project has invalid assets')
       }
       setProjectId(project.id)
+      projectReadyRef.current = true
       setProjectName(project.name)
       setProjectDimension(project.dimension ?? '2D')
       setGameTitle(project.title ?? project.name)
@@ -998,6 +1008,7 @@ export default function App() {
         throw new Error('Project has invalid block data')
       }
       setProjectId(project.id)
+      projectReadyRef.current = true
       setProjectName(project.name)
       setProjectDimension(project.dimension ?? '2D')
       setGameTitle(project.title ?? project.name)
